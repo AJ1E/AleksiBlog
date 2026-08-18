@@ -1,5 +1,5 @@
 ---
-import { getCollection, render } from "astro:content";
+import { getEntry, render } from "astro:content";
 import NoteLayout from "../../layouts/NoteLayout.astro";
 import Callout from "../../components/mdx/Callout.astro";
 import CodeBlock from "../../components/mdx/CodeBlock.astro";
@@ -8,17 +8,17 @@ import QuoteBlock from "../../components/mdx/QuoteBlock.astro";
 import StatGrid from "../../components/mdx/StatGrid.astro";
 import Steps from "../../components/mdx/Steps.astro";
 
-export const prerender = true;
+export const prerender = false;
 
-export async function getStaticPaths() {
-  const notes = await getCollection("notes", ({ data }) => !data.draft && data.folder !== "Root");
-  return notes.map((note) => ({
-    params: { slug: note.id },
-    props: { note }
-  }));
+if (!Astro.locals.auth?.isAuthed) {
+  const next = `${Astro.url.pathname}${Astro.url.search}`;
+  return Astro.redirect(`/login?next=${encodeURIComponent(next)}`);
 }
 
-const { note } = Astro.props;
+const note = await getEntry("notes", Astro.params.slug ?? "");
+if (!note || note.data.draft || note.data.folder === "Root") {
+  return new Response("Not Found", { status: 404 });
+}
 const { Content, headings } = await render(note);
 ---
 

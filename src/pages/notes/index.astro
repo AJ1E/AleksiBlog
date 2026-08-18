@@ -6,6 +6,13 @@ import { getPublishedNotes, noteDisplayDate, noteHref } from "../../lib/notes";
 import { stat } from "node:fs/promises";
 import { resolve } from "node:path";
 
+const canSync = Astro.locals.auth?.isAuthed ?? false;
+
+if (!canSync) {
+  const next = `${Astro.url.pathname}${Astro.url.search}`;
+  return Astro.redirect(`/login?next=${encodeURIComponent(next)}`);
+}
+
 const notes = await getPublishedNotes();
 const pageNotes = notes.map((note) => ({
   id: note.id,
@@ -24,7 +31,6 @@ try {
 } catch {
   // A failed initial repository clone should not prevent the notes page rendering.
 }
-const canSync = Astro.locals.auth?.isAuthed ?? false;
 ---
 
 <BaseLayout title={`笔记 — ${siteMeta.title}`} description="从 Obsidian 笔记仓库同步的公开笔记。" currentPath="/notes">

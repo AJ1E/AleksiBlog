@@ -16,7 +16,6 @@ export const navItems = [
   { href: "/notes/", label: "笔记" },
   { href: "/projects/", label: "项目" },
   { href: "/navigation/", label: "导航" },
-  { href: "/finance/", label: "金融" },
   { href: "/bucketlist/", label: "Bucketlist" },
   { href: "/about/", label: "关于" }
 ];
