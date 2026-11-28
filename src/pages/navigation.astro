@@ -72,9 +72,17 @@ for (const category of navigationCategories) {
                           height="32"
                           loading="lazy"
                           decoding="async"
+                          referrerpolicy={link.iconUrl ? undefined : "no-referrer"}
                           data-navigation-icon
+                          data-navigation-local-fallback={link.localIconFallback}
                         />
-                        <span class="navigation-link__fallback" hidden>{link.abbr}</span>
+                        <span
+                          class="navigation-link__fallback navigation-link__fallback--visible"
+                          hidden
+                          data-navigation-fallback
+                        >
+                          {link.abbr}
+                        </span>
                       </>
                     )}
                   </span>
@@ -89,13 +97,126 @@ for (const category of navigationCategories) {
     </section>
   </main>
 
+  <style>
+    .navigation-link__icon {
+      position: relative;
+    }
+
+    /* Author display rules on .navigation-link__fallback--visible override UA [hidden]. */
+    .navigation-link__icon [hidden] {
+      display: none;
+    }
+
+    /* Keep slow-loading images in layout flow so loading can still complete and swap back. */
+    .navigation-link__image--deferred {
+      position: absolute;
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    :global(html[data-theme="dark"]) .navigation-link__image--invert-dark {
+      filter: invert(0.92);
+    }
+  </style>
+
   <script>
-    document.querySelectorAll<HTMLImageElement>("[data-navigation-icon]").forEach((img) => {
-      img.addEventListener("error", () => {
+    const SLOW_ICON_TIMEOUT_MS = 3500;
+    const DEFERRED_CLASS = "navigation-link__image--deferred";
+
+    const icons = document.querySelectorAll<HTMLImageElement>("[data-navigation-icon]");
+
+    const attachIconReliability = (img: HTMLImageElement) => {
+      const container = img.closest(".navigation-link__icon");
+      const fallback = container?.querySelector<HTMLElement>("[data-navigation-fallback]");
+      if (!(fallback instanceof HTMLElement)) return;
+
+      let settled = false;
+      const localFallback = img.dataset.navigationLocalFallback;
+      let attemptedLocalFallback = false;
+      let slowTimer: number | undefined;
+      let observer: IntersectionObserver | undefined;
+
+      const clearAsync = () => {
+        if (slowTimer !== undefined) {
+          window.clearTimeout(slowTimer);
+          slowTimer = undefined;
+        }
+        if (observer) {
+          observer.disconnect();
+          observer = undefined;
+        }
+      };
+
+      const showLoaded = () => {
+        if (settled) return;
+        settled = true;
+        clearAsync();
+        img.classList.remove(DEFERRED_CLASS);
+        img.hidden = false;
+        fallback.hidden = true;
+      };
+
+      const showFailed = () => {
+        if (settled) return;
+        if (localFallback && !attemptedLocalFallback) {
+          attemptedLocalFallback = true;
+          showPendingFallback();
+          img.classList.add("navigation-link__image--invert-dark");
+          img.src = localFallback;
+          return;
+        }
+        settled = true;
+        clearAsync();
+        img.classList.remove(DEFERRED_CLASS);
         img.hidden = true;
-        const fallback = img.nextElementSibling;
-        if (fallback instanceof HTMLElement) fallback.hidden = false;
-      });
-    });
+        fallback.hidden = false;
+      };
+
+      const showPendingFallback = () => {
+        if (settled) return;
+        img.classList.add(DEFERRED_CLASS);
+        fallback.hidden = false;
+      };
+
+      const startSlowTimer = () => {
+        if (settled || slowTimer !== undefined) return;
+        slowTimer = window.setTimeout(() => {
+          slowTimer = undefined;
+          if (!settled && !img.complete) {
+            showPendingFallback();
+          }
+        }, SLOW_ICON_TIMEOUT_MS);
+      };
+
+      const settleCompletedImage = () => {
+        if (!img.complete) return;
+        if (img.naturalWidth > 0) showLoaded();
+        else showFailed();
+      };
+      img.addEventListener("load", settleCompletedImage);
+      img.addEventListener("error", settleCompletedImage);
+      if (img.complete) {
+        settleCompletedImage();
+        return;
+      }
+
+      if ("IntersectionObserver" in window) {
+        observer = new IntersectionObserver(
+          (entries) => {
+            if (entries.some((entry) => entry.isIntersecting)) {
+              observer?.disconnect();
+              observer = undefined;
+              startSlowTimer();
+            }
+          },
+          { rootMargin: "150px 0px" },
+        );
+        observer.observe(container ?? img);
+      } else {
+        startSlowTimer();
+      }
+    };
+
+    icons.forEach(attachIconReliability);
   </script>
 </BaseLayout>
