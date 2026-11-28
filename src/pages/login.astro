@@ -1,12 +1,13 @@
 ---
 import BaseLayout from "../layouts/BaseLayout.astro";
 import { siteMeta } from "../data/site";
+import { safeNextPath } from "../lib/auth-request";
 
 export const prerender = false;
 
 const url = Astro.url;
 const error = url.searchParams.get("error");
-const next = url.searchParams.get("next") || "/";
+const next = safeNextPath(url.searchParams.get("next"));
 
 if (Astro.locals.auth.isAuthed) {
   return Astro.redirect(next);
@@ -118,6 +119,7 @@ const errorMessage =
     padding: 40px 20px;
     position: relative;
     z-index: 1;
+    overflow-x: clip;
   }
 
   .login-wrapper::before {
