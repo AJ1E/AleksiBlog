@@ -126,7 +126,7 @@ Avoid changing auth, BFF proxying, helper backend internals, Beszel integration,
 
 ## Security Maintenance Rules
 
-- Current dependency baseline: Astro `7.0.7`, `@astrojs/mdx` `7.0.2`, `@astrojs/node` `11.0.2`, `@astrojs/react` `6.0.1`, and `@astrojs/markdown-remark` `7.2.1`. Keep the explicit `unified()` Markdown processor unless a future migration deliberately compares rendered Markdown/MDX output.
+- Current dependency baseline: Astro `7.4.13`, `@astrojs/mdx` `8.1.6`, `@astrojs/node` `11.1.14`, `@astrojs/react` `6.0.6`, and `@astrojs/markdown-remark` `7.3.10`. Keep the explicit `unified()` Markdown processor unless a future migration deliberately compares rendered Markdown/MDX output.
 - For every dependency upgrade, record the reason and target versions in `docs/specs/`, run `pnpm install --frozen-lockfile`, `pnpm build`, and `pnpm audit --prod`, then perform desktop/mobile light/dark smoke checks before accepting the lockfile. Never use blind `pnpm audit --fix`.
 - A green audit means no known advisories at that moment, not that the application is universally secure. Pair it with source review, secret/PII scanning, BFF authorization tests, reverse-proxy checks, and a rollback plan.
 - Keep the current release gate explicit: no public deployment until `pnpm build` and `pnpm audit --prod` pass, production auth is configured, Nginx has been tested, HTTPS is ready, helper ports are private, and an external-network check confirms only 80/443 are reachable.

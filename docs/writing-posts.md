@@ -83,6 +83,7 @@ author:
 - `featured`：是否精选。
 - `draft`：是否草稿；设置为 `true` 时不公开显示。
 - `cover`：封面图路径。
+- `coverWebp` 和 `coverCard` 是可选的同图派生资源，分别用于文章详情和首页卡片。保留 `cover` 原始路径用于旧链接和加载回退。
 - `coverPosition`：封面图裁切位置，例如 `center top`。
 - `author`：作者信息。
 
