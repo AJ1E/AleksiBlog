@@ -2,6 +2,7 @@
 import "../styles/global.css";
 import ThemeToggle from "../components/react/ThemeToggle";
 import { navItems, siteCompliance, siteMeta } from "../data/site";
+import { canonicalUrl, isIndexablePath, isPrivatePage } from "../lib/seo";
 
 interface Props {
   title?: string;
@@ -23,6 +24,8 @@ const isAuthed = Astro.locals?.auth?.isAuthed ?? false;
 const loginNext = currentPath && currentPath !== "/login" ? currentPath : "/";
 const normalizePath = (path: string) => (path !== "/" && path.endsWith("/") ? path.slice(0, -1) : path);
 const normalizedCurrentPath = normalizePath(currentPath);
+const pathname = Astro.url.pathname;
+const canonical = Astro.site && isIndexablePath(pathname) ? canonicalUrl(Astro.site, pathname) : undefined;
 ---
 
 <!doctype html>
@@ -33,12 +36,9 @@ const normalizedCurrentPath = normalizePath(currentPath);
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
     <title>{title}</title>
     <meta name="description" content={description} />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,wght@0,300;0,400;0,500;0,600;1,400&family=DM+Serif+Display:ital@0;1&family=JetBrains+Mono:wght@400;500&display=swap"
-      rel="stylesheet"
-    />
+    {canonical && <link rel="canonical" href={canonical} />}
+    {isPrivatePage(pathname) && <meta name="robots" content="noindex, nofollow" />}
+    <link rel="stylesheet" href="/fonts/google-fonts.css" />
     <script is:inline src="/scripts/theme-init.js"></script>
   </head>
   <body>
