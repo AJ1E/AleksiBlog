@@ -14,6 +14,7 @@
     "serve": "concurrently --names \"astro,ai-usage,ip-risk,srv-status\" --prefix-colors \"cyan,yellow,magenta,blue\" \"HOST=127.0.0.1 PORT=4322 node dist/server/entry.mjs\" \"HOST=127.0.0.1 PORT=8787 node scripts/ai-usage-server.mjs\" \"HOST=127.0.0.1 IP_RISK_PORT=8788 node scripts/ip-risk-server.mjs\" \"SERVER_STATUS_HOST=127.0.0.1 SERVER_STATUS_PORT=8789 node scripts/server-status-server.mjs\"",
     "prebuild": "node scripts/sync-notes.mjs",
     "build": "astro build",
+    "check": "astro check --minimumSeverity error",
     "preview": "astro preview",
     "new:post": "node scripts/new-post.mjs",
     "notes:sync": "node scripts/sync-notes.mjs",
@@ -25,11 +26,11 @@
     "update:fx": "node scripts/update-exchange-rates.mjs"
   },
   "dependencies": {
-    "@astrojs/markdown-remark": "7.2.2",
-    "@astrojs/mdx": "^7.0.5",
-    "@astrojs/node": "^11.1.2",
-    "@astrojs/react": "^6.0.2",
-    "astro": "^7.2.2",
+    "@astrojs/markdown-remark": "7.3.10",
+    "@astrojs/mdx": "^8.1.6",
+    "@astrojs/node": "^11.1.14",
+    "@astrojs/react": "^6.0.6",
+    "astro": "^7.4.7",
     "better-sqlite3": "^12.9.0",
     "d3": "^7.9.0",
     "lunar-javascript": "1.7.7",
@@ -39,16 +40,26 @@
     "topojson-client": "^3.1.0"
   },
   "devDependencies": {
+    "@astrojs/check": "0.9.12",
     "@types/better-sqlite3": "^7.6.13",
-    "concurrently": "^9.2.1"
+    "@types/d3": "^7.4.3",
+    "@types/react": "^19.2.14",
+    "@types/react-dom": "^19.2.3",
+    "@types/topojson-client": "^3.1.5",
+    "concurrently": "^9.2.1",
+    "typescript": "5.9.3"
   },
   "pnpm": {
     "overrides": {
-      "sharp": "^0.35.0",
-      "js-yaml": "^4.3.1",
+      "sharp": "^0.35.5",
+      "js-yaml": "^4.3.2",
       "nanoid": "^3.3.18",
       "postcss": "^8.5.23",
-      "svgo": "^4.0.2"
+      "svgo": "^4.1.0",
+      "@astrojs/react>devalue": "^5.9.3",
+      "browserslist@4": "^4.28.7",
+      "baseline-browser-mapping@2": "^2.11.0",
+      "source-map-js@1": "^1.2.2"
     }
   }
 }
