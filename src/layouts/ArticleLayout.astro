@@ -11,6 +11,8 @@ interface Props {
 }
 
 const { post, headings, relatedPosts } = Astro.props;
+const primaryCover = post.data.coverWebp ?? post.data.cover;
+const fallbackCover = post.data.cover && post.data.cover !== primaryCover ? post.data.cover : undefined;
 const authorAvatar = post.data.author.avatar;
 const authorHasImageAvatar = authorAvatar.startsWith("/");
 const authorLinks = [
@@ -93,15 +95,22 @@ const authorLinks = [
           </div>
         </div>
       </div>
-      {post.data.cover && (
+      {primaryCover && (
         <div
           class="article-cover"
           style={post.data.coverPosition ? `--cover-position:${post.data.coverPosition};` : undefined}
         >
-          <img src={post.data.cover} alt={post.data.title} />
+          <img
+            src={primaryCover}
+            alt={post.data.title}
+            width="1200"
+            height="630"
+            decoding="async"
+            data-cover-fallback={fallbackCover}
+          />
         </div>
       )}
-      {!post.data.cover && <div class="article-cover article-cover--placeholder">cover image — 1200 × 630</div>}
+      {!primaryCover && <div class="article-cover article-cover--placeholder">cover image — 1200 × 630</div>}
     </header>
 
     <div class="article-shell">
@@ -210,6 +219,21 @@ const authorLinks = [
           link.classList.toggle("active", link.dataset.tocLink === active);
         });
       };
+
+      const coverImg = document.querySelector(".article-cover img[data-cover-fallback]");
+      if (coverImg instanceof HTMLImageElement) {
+        const applyCoverFallback = () => {
+          const fallback = coverImg.dataset.coverFallback;
+          if (!fallback || coverImg.dataset.coverFallbackApplied === "1") return;
+          coverImg.dataset.coverFallbackApplied = "1";
+          coverImg.removeAttribute("data-cover-fallback");
+          coverImg.src = fallback;
+        };
+        coverImg.addEventListener("error", applyCoverFallback, { once: true });
+        if (coverImg.complete && coverImg.naturalWidth === 0) {
+          applyCoverFallback();
+        }
+      }
 
       const toggle = document.getElementById("article-theme-toggle");
       const shareButton = document.getElementById("article-share-button");
