@@ -316,35 +316,30 @@ async function runDryRun(root, opts) {
   process.exit(ok ? 0 : 1);
 }
 
-async function waitForPrChecks(prNumber) {
-  // Give GitHub Actions up to 60s to register check runs on a freshly created/updated PR.
+async function waitForPrChecks(prNumber, headSha) {
+  // Wait for GitHub Actions to register check runs for the current HEAD commit on the PR.
   let registered = false;
-  for (let attempt = 0; attempt < 12; attempt++) {
-    const probe = runCommand("gh", [
-      "pr",
-      "checks",
-      String(prNumber),
-      "--repo",
-      REPO_SLUG,
-      "--json",
-      "name,state,bucket",
+  for (let attempt = 0; attempt < 18; attempt++) {
+    const checkRunsRes = runCommand("gh", [
+      "api",
+      `repos/${REPO_SLUG}/commits/${headSha}/check-runs`,
     ]);
-    if (probe.ok) {
+    if (checkRunsRes.ok) {
       try {
-        const list = JSON.parse(probe.stdout || "[]");
-        if (Array.isArray(list) && list.length > 0) {
+        const data = JSON.parse(checkRunsRes.stdout || "{}");
+        if (Number(data.total_count || 0) > 0) {
           registered = true;
           break;
         }
       } catch {
-        // Ignore parse issues during initial registration poll.
+        // Ignore transient parse issues during initial registration poll.
       }
     }
     await sleep(5000);
   }
 
   if (!registered) {
-    throw new Error(`No CI checks were reported for PR #${prNumber} within 60s.`);
+    throw new Error(`No CI check runs were registered for commit ${headSha} (PR #${prNumber}) within 90s.`);
   }
 
   const watchRes = runCommand(
@@ -541,9 +536,11 @@ async function runConfirm(root, opts) {
     }
   }
 
-  // 6. Watch CI checks & verify mergeable state
-  console.log(`[RUN ] Watching CI checks for PR #${pr.number}...`);
-  const checks = await waitForPrChecks(pr.number);
+  // 6. Watch CI checks for current HEAD & verify mergeable state
+  const headShaRes = runCommand("git", ["-C", root, "rev-parse", "HEAD"], { throwOnError: true });
+  const headSha = headShaRes.stdout.trim();
+  console.log(`[RUN ] Watching CI checks for PR #${pr.number} (HEAD ${headSha.slice(0, 12)})...`);
+  const checks = await waitForPrChecks(pr.number, headSha);
   const prState = await waitForMergeableState(pr.number);
 
   if (prState.isDraft || opts.draft || opts.noMerge) {
