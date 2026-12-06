@@ -1,5 +1,5 @@
 import type { APIRoute } from "astro";
-import { apiError, forward } from "../../../lib/bff";
+import { apiError, BFF_TIMEOUT_MS, forward } from "../../../lib/bff";
 
 export const prerender = false;
 
@@ -12,6 +12,7 @@ const handler: APIRoute = (context) => {
   if (context.request.method === "GET" && path === "overview") {
     return forward("server-status", "/api/servers/overview", context, {
       isAuthed,
+      timeoutMs: BFF_TIMEOUT_MS.query,
       transformJson: (body) => stripServerOverview(body, isAuthed),
     });
   }
@@ -21,8 +22,10 @@ const handler: APIRoute = (context) => {
     if (!isAuthed) return apiError(401, "auth-required", "server-stats");
     const range = context.url.searchParams.get("range") || "1h";
     if (!STAT_RANGES.has(range)) return apiError(400, "invalid-range");
-    return forward("server-status", `/api/servers/${path}`, context, {
+    const serverId = statsMatch[1];
+    return forward("server-status", `/api/servers/${serverId}/stats`, context, {
       isAuthed,
+      timeoutMs: BFF_TIMEOUT_MS.query,
       searchParams: new URLSearchParams({ range }),
     });
   }

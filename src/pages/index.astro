@@ -2,6 +2,8 @@
 import { getCollection } from "astro:content";
 import BaseLayout from "../layouts/BaseLayout.astro";
 import HomePrototype from "../components/react/HomePrototype";
+import { dateKeyFromParts, getZonedDateParts } from "../components/react/home/calendarShared";
+import { getCalendarMetaFromYmd } from "../components/react/home/lunarMeta";
 import { formatDisplayDate, getPublishedPosts } from "../lib/content";
 import { formatPrice, formatRenewalCycle, getMonthlyCostCny, getMonthlyCostUsd, getNextRenewalDateString } from "../lib/subscriptions";
 
@@ -9,55 +11,70 @@ export const prerender = false;
 
 const isAuthed = Astro.locals.auth.isAuthed;
 const renderedAt = Date.now();
-const heroHour = (new Date(renderedAt).getUTCHours() + 8) % 24;
+const ssrTimeParts = getZonedDateParts(renderedAt, "Asia/Shanghai");
+const heroHour = ssrTimeParts.hour;
 const heroPhase = heroHour < 6 ? "深夜构建" : heroHour < 12 ? "上午记录" : heroHour < 18 ? "下午调试" : "夜间整理";
+const initialCalendarKey = dateKeyFromParts(ssrTimeParts);
+const fullCalendarMeta = getCalendarMetaFromYmd(ssrTimeParts.year, ssrTimeParts.month, ssrTimeParts.day);
+const initialCalendarMeta = {
+  lunarLabel: fullCalendarMeta.lunarLabel,
+  currentJieQi: fullCalendarMeta.currentJieQi,
+  nextJieQi: fullCalendarMeta.nextJieQi,
+  nextJieQiAt: fullCalendarMeta.nextJieQiAt,
+};
 const posts = await getPublishedPosts();
 const subscriptions = await getCollection("subscriptions");
 const apis = await getCollection("apis");
 const servers = await getCollection("servers");
 
-const pagePosts = posts.map((post, index) => ({
-  id: post.id,
-  href: `/blog/${post.id}/?from=home`,
-  cat: post.data.category,
-  cc: post.data.category === "随笔" ? "var(--accent-teal)" : index % 2 ? "var(--accent-purple)" : "var(--accent)",
-  title: post.data.title,
-  excerpt: post.data.excerpt,
-  date: formatDisplayDate(post.data.publishedAt),
-  readTime: post.data.readTime,
-  tags: post.data.tags,
-  cover: post.data.cover
-}));
+const pagePosts = posts.map((post, index) => {
+  const preferredCover = post.data.coverCard ?? post.data.coverWebp ?? post.data.cover;
+  const coverFallback =
+    post.data.cover && post.data.cover !== preferredCover ? post.data.cover : undefined;
+  return {
+    id: post.id,
+    href: `/blog/${post.id}/?from=home`,
+    cat: post.data.category,
+    cc: post.data.category === "随笔" ? "var(--accent-teal)" : index % 2 ? "var(--accent-purple)" : "var(--accent)",
+    title: post.data.title,
+    excerpt: post.data.excerpt,
+    date: formatDisplayDate(post.data.publishedAt),
+    readTime: post.data.readTime,
+    tags: post.data.tags,
+    cover: preferredCover,
+    coverFallback,
+  };
+});
 const referenceDate = new Date(renderedAt);
 const daysBetween = (date: string) => Math.max(0, Math.ceil((new Date(date).valueOf() - referenceDate.valueOf()) / 86_400_000));
 const pageSubscriptions = subscriptions.map((item, index) => {
   const renewalDate = getNextRenewalDateString(item.data.startedAt, item.data.renewal, referenceDate);
   return {
-  id: index + 1,
-  name: item.data.name,
-  icon: item.data.icon,
-  iconLabel: item.data.iconLabel || item.data.name,
-  color: item.data.color,
-  price: item.data.price.amount,
-  priceCurrency: item.data.price.currency,
-  priceLabel: formatPrice(item.data.price),
-  monthlyCost: getMonthlyCostUsd(item.data.price, item.data.renewal),
-  monthlyCostCny: getMonthlyCostCny(item.data.price, item.data.renewal),
-  cy: "$",
-  cycleLabel: formatRenewalCycle(item.data.renewal),
-  cat: item.data.category,
-  status: item.data.status,
-  start: item.data.startedAt,
-  renewal: item.data.renewal,
-  renewalDate,
-  renewalDays: daysBetween(renewalDate),
-  usage: item.data.usage.percent,
-  usageNote: item.data.usage.note,
-  desc: item.data.description,
-  note: item.data.note,
-  renewalUrl: item.data.renewalUrl,
-  tags: item.data.tags,
-  badge: item.data.badge
+    id: index + 1,
+    name: item.data.name,
+    icon: item.data.icon,
+    iconLabel: item.data.iconLabel || item.data.name,
+    color: item.data.color,
+    price: isAuthed ? item.data.price.amount : 0,
+    priceCurrency: isAuthed ? item.data.price.currency : "USD",
+    priceLabel: isAuthed ? formatPrice(item.data.price) : "",
+    monthlyCost: getMonthlyCostUsd(item.data.price, item.data.renewal),
+    monthlyCostCny: getMonthlyCostCny(item.data.price, item.data.renewal),
+    cy: "$",
+    cycleLabel: formatRenewalCycle(item.data.renewal),
+    cat: item.data.category,
+    status: item.data.status,
+    start: isAuthed ? item.data.startedAt : "",
+    renewal: item.data.renewal,
+    renewalDate: isAuthed ? renewalDate : "",
+    renewalDays: daysBetween(renewalDate),
+    usage: isAuthed ? item.data.usage.percent : 0,
+    usageNote: isAuthed ? item.data.usage.note : "",
+    desc: isAuthed ? item.data.description : "",
+    note: isAuthed ? item.data.note : "",
+    renewalUrl: isAuthed ? item.data.renewalUrl : undefined,
+    tags: isAuthed ? item.data.tags : [],
+    badge: isAuthed ? item.data.badge : "",
   };
 });
 const pageApis = apis.map((item) => ({
@@ -92,7 +109,7 @@ const pageServers = servers.map((item) => ({
 
 <BaseLayout hideHeader={true} hideFooter={true}>
   <HomePrototype
-    client:only="react"
+    client:load
     subscriptions={pageSubscriptions}
     apis={pageApis}
     servers={pageServers}
@@ -100,5 +117,7 @@ const pageServers = servers.map((item) => ({
     isAuthed={isAuthed}
     renderedAt={renderedAt}
     heroPhase={heroPhase}
+    initialCalendarKey={initialCalendarKey}
+    initialCalendarMeta={initialCalendarMeta}
   />
 </BaseLayout>

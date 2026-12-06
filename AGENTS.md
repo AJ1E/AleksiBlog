@@ -1,6 +1,38 @@
 # Project Development Notes
 
-This project is a customized fork of Jeremy's Astro blog/dashboard. Future work should generally follow the architecture and operating principles described in Jeremy's article, "这个网站是如何运行的：从 Astro 页面到本地后端服务", unless the user explicitly asks for a larger redesign.
+This project (`AJ1E/AleksiBlog`, local workspace `D:\Projects\Blog`) is a customized fork of Jeremy's Astro blog/dashboard. Future work should generally follow the architecture and operating principles described in Jeremy's article, "这个网站是如何运行的：从 Astro 页面到本地后端服务", unless the user explicitly asks for a larger redesign.
+
+## Two-Phase Manual Release Authorization (Mandatory Across All Sessions & Providers)
+
+Every new T3 Code session, Codex, Antigravity, Claude, or Gemini agent MUST enforce these two strict manual release gates. Never infer permission from discussion, examples, or session completion, and NEVER set full release/deploy to run automatically on session end (`runOnSettle: false`).
+
+### Stage 1 — GitHub Submission (Trigger ONLY on exact user message: `确认提交到 GitHub`)
+
+Only after the user explicitly sends `确认提交到 GitHub` may the **Main Agent** execute `node scripts/release/submit-github.mjs --confirm` (or equivalent verified steps):
+1. Check current working branch, git status, `git diff --check`, and secret/PII scan (if currently on `main`, create/switch to a working branch first).
+2. Run local validation (`pnpm build` with `ASTRO_TELEMETRY_DISABLED=1`, `pnpm check` if configured, and `pnpm audit --prod --audit-level=high`).
+3. Generate a Conventional Commit message and commit uncommitted changes.
+4. Push the working branch to `origin` (`AJ1E/AleksiBlog`).
+5. Create a PR against `AJ1E/AleksiBlog` `main` (always pass `--repo AJ1E/AleksiBlog`; reuse an existing open PR for that branch if one exists; never target `kai-space` / `upstream`).
+6. Watch and verify GitHub CI (`Verify`) checks.
+7. Merge the PR into `main` ONLY after all required checks and repository rules pass.
+8. Report the PR URL, merged `main` Commit SHA, and CI check results.
+
+- **Hard rules**: Never force-push `main`, never bypass branch protection or failing CI checks, and **never deploy to production during Stage 1**.
+
+### Stage 2 — Production Deployment (Trigger ONLY on exact user message: `确认部署`)
+
+Only after the user explicitly sends `确认部署` may the **Main Agent** execute `node scripts/release/deploy-ecs.mjs --confirm`:
+1. Confirm the target is the exact reviewed & CI-passed Commit SHA merged on `origin/main`.
+2. Use the project's default local SSH deployment mode (`--mode ssh`, via local `~/.ssh/config` host alias `aleksiz-ecs` and existing local key, keeping ECS port 22 restricted to trusted source IPs without storing ECS secrets in GitHub). GitHub Actions `workflow_dispatch` (`.github/workflows/deploy.yml`, `--mode workflow`) is paused/optional unless the user explicitly enables it.
+3. Preserve/record the previous release on ECS (`/var/www/aleksiz/releases/` + `.previous-release`), build and switch `/var/www/aleksiz/current` via `/usr/local/sbin/aleksiz-release` / `deploy/ecs-remote-deploy.sh`.
+4. Verify ECS systemd services (`aleksiz-astro`, enabled helpers, `nginx`), `nginx -t`, HTTPS (`https://aleksiz.com/`), key pages, static assets, auth protection, and that helper ports (`4322`, `8787`, `8788`, `8789`) remain unreachable publicly.
+5. Stop immediately and automatically roll back to the previous known-good release on any failure.
+6. Report deployed Commit SHA, service status, site URL, and verification results.
+
+- **Hard rules**: Never store passwords, SSH private keys, GitHub tokens, or `.env` secrets in code, Git history, logs, or chat. Use deterministic scripts under `scripts/release/` (`--dry-run` is safe anytime; `--confirm` requires the matching user phrase).
+- **Multi-Agent ownership**: In T3 Code multi-agent runs, the **Main Agent** owns planning, task assignment, diff review, acceptance, and authorized execution of Stage 1 / Stage 2. **Subagents** implement configs, scripts, and tests only and MUST NEVER merge to `main` or deploy to production.
+- See `docs/release-runbook.md` for concise operational & rollback steps and `t3.json` for safe T3 Code quick actions.
 
 Before making substantial changes, read `docs/site-development-guide.md`. Treat that guide as the project's baseline for beginner-friendly customization, long-term maintenance, security, and future tooling decisions.
 
@@ -126,7 +158,7 @@ Avoid changing auth, BFF proxying, helper backend internals, Beszel integration,
 
 ## Security Maintenance Rules
 
-- Current dependency baseline: Astro `7.0.7`, `@astrojs/mdx` `7.0.2`, `@astrojs/node` `11.0.2`, `@astrojs/react` `6.0.1`, and `@astrojs/markdown-remark` `7.2.1`. Keep the explicit `unified()` Markdown processor unless a future migration deliberately compares rendered Markdown/MDX output.
+- Current dependency baseline: Astro `7.4.14`, `@astrojs/mdx` `8.1.6`, `@astrojs/node` `11.1.15`, `@astrojs/react` `6.0.6`, and `@astrojs/markdown-remark` `7.3.10`. Keep the explicit `unified()` Markdown processor unless a future migration deliberately compares rendered Markdown/MDX output.
 - For every dependency upgrade, record the reason and target versions in `docs/specs/`, run `pnpm install --frozen-lockfile`, `pnpm build`, and `pnpm audit --prod`, then perform desktop/mobile light/dark smoke checks before accepting the lockfile. Never use blind `pnpm audit --fix`.
 - A green audit means no known advisories at that moment, not that the application is universally secure. Pair it with source review, secret/PII scanning, BFF authorization tests, reverse-proxy checks, and a rollback plan.
 - Keep the current release gate explicit: no public deployment until `pnpm build` and `pnpm audit --prod` pass, production auth is configured, Nginx has been tested, HTTPS is ready, helper ports are private, and an external-network check confirms only 80/443 are reachable.
@@ -138,13 +170,14 @@ Avoid changing auth, BFF proxying, helper backend internals, Beszel integration,
 - Cookie-authenticated mutations must be POST-only, require Astro's origin check, and be rate-limited at the reverse proxy. Login redirects must stay same-origin paths; never permit an external `next` URL.
 - Do not reveal raw backend, filesystem, URL, database, stack trace, or provider errors to visitors. Keep diagnostic details in protected server logs only.
 - For dependency upgrades, make a baseline visual capture first, upgrade in a small reversible step, run `pnpm build`, and compare desktop/mobile plus light/dark pages before accepting the change. Do not make layout or CSS edits merely to mask an upgrade regression.
-- GitHub Actions must use least-privilege `permissions`, install from the lockfile, run build and production dependency audit, and never receive deployment credentials unless a later deployment design explicitly requires them. Dependabot pull requests must receive the same build and visual review as ordinary changes.
+- GitHub Actions must use least-privilege `permissions`, install from the lockfile, run build and production dependency audit, and restrict deployment credentials exclusively to the manual `workflow_dispatch` workflow (`.github/workflows/deploy.yml`, `environment: production`) without printing secrets or running automatically on push/PR/session end. Dependabot pull requests must receive the same build and visual review as ordinary changes.
 - Security checks are evidence, not a substitute for judgment. If an external audit or secret scan cannot run, record it as unresolved and do not claim a clean release until it is rerun successfully.
 - Maintain this cadence after public launch: inspect Dependabot and GitHub security alerts weekly; run `pnpm audit --prod`, review dependencies, and take an encrypted server backup monthly; rotate the site password/secret immediately after suspected exposure and at least annually; test rollback after every deployment-process change.
 
 ## Current Local Setup Notes
 
-- The local project is developed in `D:\Projects\BlogV3`.
+- The local project is developed in `D:\Projects\Blog`.
 - The system `node` command may not be on PATH; the Codex bundled Node/pnpm were used during initial setup.
 - A local empty Beszel placeholder database may exist under `local/` for beginner-mode development without a real Beszel instance.
 - The project may include `pnpm-workspace.yaml` to allow pnpm 11 build scripts for `better-sqlite3`, `esbuild`, and `sharp`.
+- GitHub `gh` CLI default repository is pinned to `AJ1E/AleksiBlog` (`origin`), and Jeremy's reference remote is named `kai-space` (not `upstream`) to prevent `gh` / T3 Code from targeting `C2jeremy/kai-space` with HTTP 403.

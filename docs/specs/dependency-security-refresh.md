@@ -17,7 +17,13 @@
 
 ## 验收
 
-- `corepack pnpm install --frozen-lockfile` 通过。
-- `corepack pnpm build` 通过。
-- `corepack pnpm audit --prod` 无高危或中危漏洞。
-- 本地首页和日历模块可访问，节气名称保持中文，工作区不包含敏感信息。
+- `pnpm install --frozen-lockfile` 通过。
+- `ASTRO_TELEMETRY_DISABLED=1 pnpm build` 通过。
+- `pnpm audit --prod` 无已知漏洞（`0` Critical / High / Moderate / Low）。
+- 本地首页、文章、笔记、项目与关键 BFF/SSR 路由可访问，工作区不包含敏感信息。
+
+## 2026-12 依赖安全升级记录
+
+- **直接依赖升级**：`astro` `^7.2.2` -> `^7.4.14`、`@astrojs/node` `^11.1.2` -> `^11.1.15`、`@astrojs/mdx` `^7.0.5` -> `^8.1.6`、`@astrojs/react` `^6.0.2` -> `^6.0.6`、`@astrojs/markdown-remark` `7.2.2` -> `7.3.10`（保留 `astro.config.mjs` 中显式 `unified()` 处理器）。
+- **定向 `pnpm.overrides`（共 11 项）**：保留既有 `nanoid` `^3.3.18` 与 `postcss` `^8.5.23`，更新 `sharp` `^0.35.5`、`js-yaml` `^4.3.2`、`svgo` `^4.1.0`，并新增 `@astrojs/react>devalue` `^5.9.3`、`browserslist@4` `^4.28.7`、`baseline-browser-mapping@2` `^2.11.0`、`source-map-js@1` `^1.2.2`、`@astrojs/react>vite` `^8.1.6`、`smol-toml` `^1.9.1`。
+- **结果**：`pnpm audit --prod` 生产依赖漏洞从 33 项（1 Critical, 15 High, 13 Moderate, 4 Low）清零为 0 项。

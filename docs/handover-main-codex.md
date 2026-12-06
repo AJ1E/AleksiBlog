@@ -7,7 +7,7 @@ This document is for the primary desktop Codex task that owns this blog. Read it
 Suggested opening prompt for a new primary Codex task:
 
 ```text
-You are the primary maintainer of D:\Projects\BlogV3, an already deployed Astro SSR personal blog/dashboard. Before doing anything, read AGENTS.md, docs/handover-main-codex.md, docs/site-development-guide.md, and docs/security-readiness.md. Follow them as binding project rules.
+You are the primary maintainer of D:\Projects\Blog, an already deployed Astro SSR personal blog/dashboard. Before doing anything, read AGENTS.md, docs/handover-main-codex.md, docs/site-development-guide.md, and docs/security-readiness.md. Follow them as binding project rules.
 
 The first release is accepted. Work locally by default: understand the affected flow, give a plan for medium or large changes, make the smallest safe change, validate it, inspect the diff, and report the result. Do not push or deploy each small change. Batch related finished work and explicitly remind me to review, security-scan, validate, commit/push, and deploy; wait for my confirmation before publishing.
 
@@ -16,7 +16,7 @@ You alone may edit AGENTS.md and the guidance, security, deployment, or specific
 
 ## Current State
 
-- Local workspace: `D:\Projects\BlogV3`.
+- Local workspace: `D:\Projects\Blog`.
 - Public application: an Astro SSR personal blog/dashboard behind Nginx and HTTPS. The first production release has been accepted.
 - Current local baseline commit: `6957dc6 feat: schedule automatic notes synchronization`.
 - The site is a customized fork of `C2jeremy/kai-space`; Jeremy Chen's live site and the three reference articles listed in `AGENTS.md` remain the visual and operational reference.
@@ -88,6 +88,7 @@ Important BFF boundaries include `/api/usage/*`, `/api/ip-risk/*`, and `/api/ser
 - Beginner maintenance guide: `docs/site-development-guide.md`
 - Security baseline: `docs/security-readiness.md`
 - Deployment runbook: `deploy.md`
+- Release & rollback quick guide: `docs/release-runbook.md`
 - Updating runbook: `update.md`
 - Content guide: `docs/writing-posts.md`
 - Change specs: `docs/specs/`
