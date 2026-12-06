@@ -16,6 +16,7 @@ export type NavigationLink = {
   abbr: string;
   iconUrl?: string | null;
   iconMode?: "contain" | "crop-left";
+  localIconFallback?: string;
   note?: string;
 };
 
@@ -47,7 +48,8 @@ export const navigationLinks: NavigationLink[] = [
   { category: "AI", name: "Arena AI", href: "https://arena.ai/", domain: "arena.ai", abbr: "AR" },
   { category: "AI", name: "BenchLM", href: "https://benchlm.ai/", domain: "benchlm.ai", abbr: "BL" },
 
-  { category: "Code", name: "GitHub", href: "https://github.com/", domain: "github.com", abbr: "GH" },
+  // Localized from @primer/octicons@19.42.0 (mark-github-24.svg, MIT License).
+  { category: "Code", name: "GitHub", href: "https://github.com/", domain: "github.com", abbr: "GH", localIconFallback: "/assets/navigation/github-mark.svg" },
   { category: "Code", name: "LeetCode", href: "https://leetcode.cn/", domain: "leetcode.cn", abbr: "LC" },
   { category: "Code", name: "牛客网", href: "https://www.nowcoder.com/", domain: "nowcoder.com", abbr: "牛" },
 
@@ -72,7 +74,8 @@ export const navigationLinks: NavigationLink[] = [
   { category: "Media", name: "斗鱼", href: "https://www.douyu.com/", domain: "douyu.com", abbr: "斗" },
   { category: "Media", name: "虎牙直播", href: "https://www.huya.com/", domain: "huya.com", abbr: "虎" },
 
-  { category: "Tools", name: "维基百科", href: "https://zh.wikipedia.org/", domain: "wikipedia.org", abbr: "W" },
+  // Localized from Wikimedia Commons File:Wikipedia's_W.svg (PD-text / nominative Wikimedia link).
+  { category: "Tools", name: "维基百科", href: "https://zh.wikipedia.org/", domain: "wikipedia.org", abbr: "W", localIconFallback: "/assets/navigation/wikipedia-w.svg" },
   { category: "Tools", name: "有道", href: "https://www.youdao.com/", domain: "youdao.com", abbr: "有" },
   { category: "Tools", name: "Speedtest", href: "https://www.speedtest.net/", domain: "speedtest.net", abbr: "ST" },
   { category: "Tools", name: "石墨文档", href: "https://shimo.im/", domain: "shimo.im", abbr: "石" },

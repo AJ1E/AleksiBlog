@@ -595,7 +595,7 @@ function fmtXTick(isoStr: string, range: StatRange): string {
   return `${d.getMonth() + 1}/${d.getDate()}`;
 }
 
-function fmtTooltipTime(isoStr: string | undefined, range: StatRange): string {
+function fmtTooltipTime(isoStr: string | number | undefined, range: StatRange): string {
   if (!isoStr) return "";
   const d = new Date(isoStr);
   if (range === "1h" || range === "12h" || range === "24h") {
@@ -619,15 +619,17 @@ function ChartTooltip({
   series,
 }: {
   active?: boolean;
-  payload?: Array<{ name: string; value: number; color: string }>;
-  label?: string;
+  payload?: readonly { name?: string | number; value?: unknown }[];
+  label?: string | number;
   range: StatRange;
   yFmt: (v: number) => string;
   series: Array<{ key: string; label: string; color: string }>;
 }) {
   if (!active || !payload?.length) return null;
   const map: Record<string, number> = {};
-  for (const p of payload) map[p.name] = p.value;
+  for (const entry of payload) {
+    if (entry.name != null && typeof entry.value === "number") map[entry.name] = entry.value;
+  }
   return (
     <div style={{ background: "var(--bg-card)", border: "1px solid var(--border-light)", borderRadius: 10, padding: "8px 12px", fontSize: 11, boxShadow: "var(--shadow-sm)" }}>
       <div style={{ color: "var(--text-faint)", marginBottom: 6, fontFamily: "JetBrains Mono" }}>{fmtTooltipTime(label, range)}</div>

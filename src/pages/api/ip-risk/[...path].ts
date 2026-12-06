@@ -1,5 +1,6 @@
 import type { APIRoute } from "astro";
-import { apiError, forward, maskIp } from "../../../lib/bff";
+import { hasTrustedSameOrigin } from "../../../lib/auth-request";
+import { apiError, BFF_TIMEOUT_MS, forward, maskIp } from "../../../lib/bff";
 
 export const prerender = false;
 
@@ -10,13 +11,20 @@ const handler: APIRoute = (context) => {
   if (context.request.method === "GET" && path === "egress") {
     return forward("ip-risk", "/api/ip-risk/egress", context, {
       isAuthed,
+      timeoutMs: BFF_TIMEOUT_MS.ipRiskEgress,
       transformJson: (body) => stripIpRisk(body, isAuthed),
     });
   }
 
   if (context.request.method === "POST" && path === "refresh") {
     if (!isAuthed) return apiError(401, "auth-required", "ip-risk-refresh");
-    return forward("ip-risk", "/api/ip-risk/refresh", context, { isAuthed });
+    if (!hasTrustedSameOrigin(context.request)) {
+      return apiError(403, "origin-forbidden", "ip-risk-refresh");
+    }
+    return forward("ip-risk", "/api/ip-risk/refresh", context, {
+      isAuthed,
+      timeoutMs: BFF_TIMEOUT_MS.ipRiskRefresh,
+    });
   }
 
   return apiError(404, "not-found");
@@ -51,14 +59,14 @@ function stripIpRisk(body: unknown, isAuthed: boolean): unknown {
       : snap.network,
     traces: snap.traces
       ? {
-          claude: snap.traces.claude
-            ? { ...snap.traces.claude, ip: maskIp(snap.traces.claude.ip) }
-            : snap.traces.claude,
-          cloudflare: snap.traces.cloudflare
-            ? { ...snap.traces.cloudflare, ip: maskIp(snap.traces.cloudflare.ip) }
-            : snap.traces.cloudflare,
+          claude: snapshotTrace(snap.traces.claude),
+          cloudflare: snapshotTrace(snap.traces.cloudflare),
         }
       : snap.traces,
     locked: { fullIp: true, rdns: true, cidr: true },
   };
+}
+
+function snapshotTrace(trace: Record<string, any> | undefined): Record<string, any> | undefined {
+  return trace ? { ...trace, ip: maskIp(trace.ip) } : trace;
 }

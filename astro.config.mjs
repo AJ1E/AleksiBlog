@@ -8,6 +8,7 @@ import { unified } from "@astrojs/markdown-remark";
 // servers (8787 / 8788 / 8789). They are now handled by Astro server endpoints
 // under src/pages/api/** which inject the auth check before forwarding.
 export default defineConfig({
+  site: "https://aleksiz.com",
   integrations: [mdx(), react()],
   devToolbar: {
     enabled: false,

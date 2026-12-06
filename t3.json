@@ -1,0 +1,55 @@
+{
+  "scripts": [
+    {
+      "id": "dev",
+      "name": "Start Dev Server",
+      "command": "pnpm dev",
+      "icon": "play",
+      "runOnWorktreeCreate": false,
+      "runOnSettle": false,
+      "stopOnSettle": true,
+      "async": true,
+      "previewUrl": "http://localhost:4321"
+    },
+    {
+      "id": "build",
+      "name": "Pre-Submit Check (Skip Audit)",
+      "command": "node scripts/release/pre-submit-check.mjs --skip-audit",
+      "icon": "build",
+      "runOnWorktreeCreate": false,
+      "runOnSettle": false,
+      "stopOnSettle": false,
+      "async": false
+    },
+    {
+      "id": "pre-submit-dry-run",
+      "name": "GitHub Submit Dry Run",
+      "command": "node scripts/release/submit-github.mjs --dry-run",
+      "icon": "test",
+      "runOnWorktreeCreate": false,
+      "runOnSettle": false,
+      "stopOnSettle": false,
+      "async": false
+    },
+    {
+      "id": "deploy-dry-run",
+      "name": "ECS Deploy Dry Run",
+      "command": "node scripts/release/deploy-ecs.mjs --dry-run",
+      "icon": "configure",
+      "runOnWorktreeCreate": false,
+      "runOnSettle": false,
+      "stopOnSettle": false,
+      "async": false
+    },
+    {
+      "id": "verify-prod",
+      "name": "Verify Production Site",
+      "command": "node scripts/release/verify-site.mjs --base-url https://aleksiz.com",
+      "icon": "lint",
+      "runOnWorktreeCreate": false,
+      "runOnSettle": false,
+      "stopOnSettle": false,
+      "async": false
+    }
+  ]
+}

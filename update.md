@@ -32,6 +32,17 @@ The server never receives hand-edited site code. Every public release comes from
 
 The script creates a new release, builds before switching `current`, and automatically returns to the previous release if the local health check fails.
 
+## Reliability Release Preflight
+
+1. Record the approved `main` SHA and resolved `current` release directory. Run the build, type check, production audit, and CI on the reviewed revision.
+2. Check the release process uses Node `>=22.23.4` and has `flock` available. Keep the installed release script and both active Nginx templates in a dated, access-restricted backup.
+3. Check where the production `.env`, notes cache, usage snapshot, uploads, and Beszel SQLite database are stored. Back up required persistent data outside releases. Use a consistent SQLite backup for a live database.
+4. Install the reviewed release script and release the approved revision. The release lock serializes deployment and notes rebuilds. A failed restart or health check restores the previous release when available.
+5. Back up and install `aleksiz.conf` and `aleksiz-proxy-headers.conf` as a pair. Run `nginx -t` before reloading. The notes route waits up to 135 seconds at the proxy so the application's 125-second deadline can respond first.
+6. Verify external HTTPS, original and optimized cover content types, complete `/_astro/` responses, icons, login, notes refresh, BFF privacy, and helper health. Compare affected asset GETs at the loopback app and the public proxy if transfer errors persist.
+
+If the app or proxy needs rollback, restore the recorded `current` target and restart the active app helpers. Restore the paired Nginx backup, validate with `nginx -t`, and reload. Retain the failed release for diagnosis and leave the shared data in place.
+
 ## Obsidian Notes
 
 The blog build runs `scripts/sync-notes.mjs` and reads Markdown from `AJ1E/ObsdianNotes`.

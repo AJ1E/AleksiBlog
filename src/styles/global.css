@@ -4392,7 +4392,7 @@ pre {
 @media (max-width: 860px) {
   .home-dynamic-hero {
     min-height: auto;
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     gap: 24px;
     padding: 14px 0 24px;
     border-radius: 24px;

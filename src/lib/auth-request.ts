@@ -2,6 +2,13 @@ function firstHeaderValue(value: string | null): string {
   return value?.split(",", 1)[0]?.trim() ?? "";
 }
 
+export function safeNextPath(value: string | null): string {
+  if (!value?.startsWith("/") || value.startsWith("//") || value.includes("\\") || /\p{Cc}/u.test(value)) {
+    return "/";
+  }
+  return value;
+}
+
 /**
  * Verify the browser Origin against the request identity established by Nginx.
  * Astro's Node adapter currently builds an internal http URL for loopback

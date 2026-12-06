@@ -15,6 +15,8 @@ const blog = defineCollection({
     featured: z.boolean().default(false),
     draft: z.boolean().default(false),
     cover: z.string().optional(),
+    coverWebp: z.string().optional(),
+    coverCard: z.string().optional(),
     coverPosition: z.string().optional(),
     author: z.object({
       name: z.string(),

@@ -15,7 +15,9 @@ export interface PriceConfig {
 
 export const subscriptionCategoryOrder = ["AI", "Streaming", "Utilities", "Gaming", "Infrastructure"] as const;
 
-const subscriptionCategoryMeta: Record<string, { label: string; color: string; tone: string }> = {
+type SubscriptionTone = "orange" | "teal" | "purple" | "green" | "yellow";
+
+const subscriptionCategoryMeta: Record<string, { label: string; color: string; tone: SubscriptionTone }> = {
   AI: { label: "人工智能", color: "var(--accent)", tone: "orange" },
   Streaming: { label: "影音娱乐", color: "var(--accent-purple)", tone: "purple" },
   Utilities: { label: "工具服务", color: "var(--accent-teal)", tone: "teal" },
@@ -72,7 +74,7 @@ export function formatSubscriptionTag(tag: string) {
 }
 
 export function sortSubscriptionCategories(categories: string[]) {
-  const rank = new Map(subscriptionCategoryOrder.map((category, index) => [category, index]));
+  const rank = new Map<string, number>(subscriptionCategoryOrder.map((category, index) => [category, index]));
   return [...categories].sort((a, b) => {
     const aRank = rank.get(a) ?? Number.MAX_SAFE_INTEGER;
     const bRank = rank.get(b) ?? Number.MAX_SAFE_INTEGER;

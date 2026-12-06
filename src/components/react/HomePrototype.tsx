@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState } from "react";
+import { Component, lazy, memo, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   fetchAiUsageOverview,
   refreshAiUsageOverview,
@@ -33,8 +33,49 @@ import {
   type RenewalConfig
 } from "../../lib/subscriptions";
 import { navItems, siteCompliance, siteMeta } from "../../data/site";
-import { getChinaHoliday, getImportantEvent, getNextChinaHoliday } from "../../data/holidays";
-import { Solar } from "lunar-javascript";
+import { getNextChinaHoliday } from "../../data/holidays";
+import { Drawer } from "./home/HomeDrawer";
+import {
+  dateKeyFromParts,
+  getSunTimeFromYmd,
+  getZonedDateParts,
+  type TimeWidgetCalendarMeta,
+} from "./home/calendarShared";
+
+const CalendarDrawer = lazy(() => import("./home/CalendarDrawer"));
+
+class LazyDrawerBoundary extends Component<
+  { children: ReactNode; onClose: () => void },
+  { hasError: boolean }
+> {
+  state = { hasError: false };
+
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <Drawer open onClose={this.props.onClose} title="加载未完成" subtitle="请稍后重试" icon="◷" iconColor="var(--accent)" width={520}>
+          <div style={{ padding: "18px 20px", borderRadius: 10, background: "var(--bg-2)", border: "1px solid var(--border-light)", fontSize: 13, color: "var(--text-muted)", lineHeight: 1.7 }}>
+            日历模块加载失败，请检查网络后重试。
+            <div style={{ marginTop: 12 }}>
+              <button
+                type="button"
+                onClick={() => this.setState({ hasError: false })}
+                style={{ padding: "6px 14px", borderRadius: 8, border: "1px solid var(--border)", background: "var(--bg-card)", color: "var(--text)", fontSize: 12, fontWeight: 600, cursor: "pointer" }}
+              >
+                重试
+              </button>
+            </div>
+          </div>
+        </Drawer>
+      );
+    }
+    return this.props.children;
+  }
+}
 
 type Subscription = {
   id: number;
@@ -121,6 +162,7 @@ type Post = {
   readTime: string;
   tags: string[];
   cover?: string;
+  coverFallback?: string;
 };
 
 type Props = {
@@ -131,6 +173,8 @@ type Props = {
   isAuthed?: boolean;
   renderedAt: number;
   heroPhase: string;
+  initialCalendarKey?: string;
+  initialCalendarMeta?: TimeWidgetCalendarMeta;
 };
 
 const HOME_SERVER_PREVIEW_LIMIT = 8;
@@ -291,7 +335,7 @@ function FlagImg({ code, width = 52 }: { code: string; width?: number }) {
 
 const AI_USAGE_CACHE_KEY = "kai:ai-usage-overview-v2";
 const SERVERS_CACHE_KEY = "kai:servers-overview-v1";
-const WORLD_ATLAS_URL = "https://cdn.jsdelivr.net/npm/world-atlas@2/countries-110m.json";
+const WORLD_ATLAS_URL = "/assets/maps/world-atlas-2.0.2/countries-110m.json";
 
 let aiUsageOverviewPromise: Promise<AiUsageOverview | null> | null = null;
 let serverOverviewPromise: Promise<ServerOverview | null> | null = null;
@@ -546,12 +590,19 @@ const AnimatedHero = memo(function AnimatedHero({
   const onlineServers = servers.filter(isServerOnline);
   const featuredPost = posts[0];
   const [phase, setPhase] = useState(heroPhase);
+  const [isClientTime, setIsClientTime] = useState(false);
+  const [nowTs, setNowTs] = useState(renderedAt);
   const [pointer, setPointer] = useState({ x: 50, y: 50 });
   const [pointerInside, setPointerInside] = useState(false);
   const [animateEntrance, setAnimateEntrance] = useState(false);
 
   useEffect(() => {
-    const update = () => setPhase(getHeroPhase());
+    setIsClientTime(true);
+    setNowTs(Date.now());
+    const update = () => {
+      setPhase(getHeroPhase());
+      setNowTs(Date.now());
+    };
     const timer = window.setInterval(update, 30_000);
     return () => window.clearInterval(timer);
   }, []);
@@ -577,11 +628,15 @@ const AnimatedHero = memo(function AnimatedHero({
       ? `heroFadeUp 0.7s cubic-bezier(0.4,0,0.2,1) ${delayMs}ms both`
       : "none";
 
+  const heroTimeValue = isClientTime
+    ? new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date(nowTs))
+    : new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "Asia/Shanghai" }).format(new Date(renderedAt));
+
   const heroStats = [
     { label: "文章", value: String(posts.length), note: featuredPost?.cat ?? "Blog" },
     { label: "订阅", value: String(activeSubscriptions.length), note: "active" },
     { label: "服务器", value: `${onlineServers.length}/${servers.length}`, note: "online" },
-    { label: "时间", value: new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit", hour12: false }).format(new Date()), note: "local" },
+    { label: "时间", value: heroTimeValue, note: "local" },
   ];
   type PiscesStar = {
     id: string;
@@ -1093,106 +1148,6 @@ function StatCell({
   );
 }
 
-function Drawer({
-  open,
-  onClose,
-  title,
-  subtitle,
-  icon,
-  iconColor = "var(--accent)",
-  children,
-  width = 520
-}: {
-  open: boolean;
-  onClose: () => void;
-  title: string;
-  subtitle?: string;
-  icon: string;
-  iconColor?: string;
-  children: React.ReactNode;
-  width?: number;
-}) {
-  useEffect(() => {
-    const previousOverflow = document.body.style.overflow;
-
-    if (open) {
-      document.body.style.overflow = "hidden";
-    } else {
-      document.body.style.overflow = "";
-    }
-
-    return () => {
-      document.body.style.overflow = previousOverflow;
-    };
-  }, [open]);
-
-  if (!open) return null;
-  return (
-    <div style={{ position: "fixed", inset: 0, zIndex: 200, display: "flex", justifyContent: "flex-end" }}>
-      <div onClick={onClose} style={{ position: "absolute", inset: 0, background: "oklch(0.15 0.01 50 / 0.28)", backdropFilter: "blur(2px)", animation: "fadeIn 0.2s ease" }} />
-      <div
-        style={{
-          position: "relative",
-          width,
-          maxWidth: "92vw",
-          height: "100%",
-          background: "var(--bg-card)",
-          borderLeft: "1px solid var(--border)",
-          display: "flex",
-          flexDirection: "column",
-          boxShadow: "var(--shadow-lg)",
-          animation: "slideInRight 0.28s cubic-bezier(0.22,1,0.36,1)"
-        }}
-      >
-        <div
-          style={{
-            padding: "20px 24px 18px",
-            borderBottom: "1px solid var(--border-light)",
-            display: "flex",
-            alignItems: "center",
-            gap: 12,
-            flexShrink: 0
-          }}
-        >
-          <div
-            style={{
-              width: 36,
-              height: 36,
-              borderRadius: 10,
-              background: `${iconColor}22`,
-              color: iconColor,
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "center",
-              fontSize: 16,
-              fontWeight: 700
-            }}
-          >
-            {icon}
-          </div>
-          <div style={{ flex: 1, minWidth: 0 }}>
-            <div style={{ fontSize: 15, fontWeight: 600, fontFamily: "DM Serif Display" }}>{title}</div>
-            {subtitle && <div style={{ fontSize: 11, color: "var(--text-muted)", marginTop: 1 }}>{subtitle}</div>}
-          </div>
-          <button onClick={onClose} style={{ width: 28, height: 28, borderRadius: 7, border: "1px solid var(--border)", background: "transparent", cursor: "pointer", color: "var(--text-muted)", fontSize: 13, transition: "all 0.15s" }}>
-            ✕
-          </button>
-        </div>
-        <div
-          style={{
-            flex: 1,
-            overflowY: "scroll",
-            scrollbarGutter: "stable",
-            padding: "20px 24px 32px"
-          }}
-        >
-          {children}
-        </div>
-      </div>
-    </div>
-  );
-}
-
 function Heatmap({
   days,
   timezone,
@@ -1321,9 +1276,10 @@ function flagToCode(flag: string): string {
   return "";
 }
 
-function WorldMap({ servers, compact = false }: { servers: Server[]; compact?: boolean }) {
+function WorldMap({ servers, compact = false, eager }: { servers: Server[]; compact?: boolean; eager?: boolean }) {
   const svgRef = useRef<SVGSVGElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
+  const [shouldLoad, setShouldLoad] = useState(() => Boolean(eager ?? !compact));
   const [worldData, setWorldData] = useState<any>(worldAtlasDataCache);
   const [worldDataError, setWorldDataError] = useState(false);
   const [mapRuntime, setMapRuntime] = useState<{
@@ -1335,6 +1291,28 @@ function WorldMap({ servers, compact = false }: { servers: Server[]; compact?: b
   const [tooltip, setTooltip] = useState<{ x: number; y: number; cluster: MapCluster } | null>(null);
 
   useEffect(() => {
+    if (shouldLoad) return;
+    const node = containerRef.current;
+    if (!node || typeof IntersectionObserver === "undefined") {
+      setShouldLoad(true);
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setShouldLoad(true);
+          observer.disconnect();
+        }
+      },
+      { rootMargin: "200px 0px" },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [shouldLoad]);
+
+  useEffect(() => {
+    if (!shouldLoad || mapRuntime) return;
     let cancelled = false;
     Promise.all([import("d3"), import("topojson-client")])
       .then(([d3Module, topojsonModule]) => {
@@ -1347,14 +1325,22 @@ function WorldMap({ servers, compact = false }: { servers: Server[]; compact?: b
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [shouldLoad, mapRuntime]);
 
   useEffect(() => {
-    if (worldData) return;
+    if (!shouldLoad || worldData) return;
+    let cancelled = false;
     fetchWorldAtlasOnce()
-      .then(setWorldData)
-      .catch(() => setWorldDataError(true));
-  }, [worldData]);
+      .then((data) => {
+        if (!cancelled) setWorldData(data);
+      })
+      .catch(() => {
+        if (!cancelled) setWorldDataError(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [shouldLoad, worldData]);
 
   useEffect(() => {
     const node = containerRef.current;
@@ -1461,8 +1447,8 @@ function WorldMap({ servers, compact = false }: { servers: Server[]; compact?: b
   return (
     <div ref={containerRef} style={{ position: "relative", borderRadius: compact ? 6 : 10, overflow: "hidden" }}>
       {!mapReady && (
-        <div style={{ height: compact ? 160 : 300, background: "var(--map-bg)", borderRadius: compact ? 6 : 10, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 11, color: "var(--text-muted)", fontFamily: "JetBrains Mono" }}>
-          <span style={{ animation: worldDataError ? "none" : "pulse 1.4s ease-in-out infinite" }}>{worldDataError ? "地图数据暂不可用" : "加载地图中…"}</span>
+        <div style={{ aspectRatio: compact ? "2 / 1" : "25 / 12", minHeight: compact ? 128 : 220, background: "var(--map-bg)", borderRadius: compact ? 6 : 10, display: "flex", alignItems: "center", justifyContent: "center", fontSize: 11, color: "var(--text-muted)", fontFamily: "JetBrains Mono" }}>
+          <span style={{ animation: worldDataError || mapRuntimeError ? "none" : "pulse 1.4s ease-in-out infinite" }}>{worldDataError || mapRuntimeError ? "地图数据暂不可用" : "加载地图中…"}</span>
         </div>
       )}
       <svg ref={svgRef} style={{ width: "100%", height: "auto", display: mapReady ? "block" : "none" }} />
@@ -1951,93 +1937,43 @@ function AIUsageWidget({
   );
 }
 
-const CHONGQING = { latitude: 29.563, longitude: 106.551 };
-const SOLAR_FESTIVALS: Record<string, string> = {
-  "1-1": "元旦",
-  "5-1": "劳动节",
-  "10-1": "国庆节",
-};
-const IMPORTANT_FESTIVALS = new Set([
-  "除夕", "春节", "元宵节", "清明节", "端午节", "七夕", "中元节", "中秋节", "重阳节", "冬至", "腊八节",
-  "元旦", "劳动节", "国庆节",
-]);
-const JIEQI_NAMES: Record<string, string> = {
-  LI_CHUN: "立春", YU_SHUI: "雨水", JING_ZHE: "惊蛰", CHUN_FEN: "春分", QING_MING: "清明", GU_YU: "谷雨",
-  LI_XIA: "立夏", XIAO_MAN: "小满", MANG_ZHONG: "芒种", XIA_ZHI: "夏至", XIAO_SHU: "小暑", DA_SHU: "大暑",
-  LI_QIU: "立秋", CHU_SHU: "处暑", BAI_LU: "白露", QIU_FEN: "秋分", HAN_LU: "寒露", SHUANG_JIANG: "霜降",
-  LI_DONG: "立冬", XIAO_XUE: "小雪", DA_XUE: "大雪", DONG_ZHI: "冬至", XIAO_HAN: "小寒", DA_HAN: "大寒",
-};
-
-function formatJieQiName(name: string | null | undefined) {
-  return name ? JIEQI_NAMES[name] ?? name : null;
-}
-
-function dateKey(date: Date) {
-  return `${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}`;
-}
-
-function formatClockTime(date: Date, timeZone?: string) {
-  return new Intl.DateTimeFormat("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false, timeZone }).format(date);
-}
-
-function getSunTime(date: Date, isSunrise: boolean) {
-  const dayOfYear = Math.floor((Date.UTC(date.getFullYear(), date.getMonth(), date.getDate()) - Date.UTC(date.getFullYear(), 0, 0)) / 86400000);
-  const longitudeHour = CHONGQING.longitude / 15;
-  const approximate = dayOfYear + ((isSunrise ? 6 : 18) - longitudeHour) / 24;
-  const meanAnomaly = 0.9856 * approximate - 3.289;
-  const trueLongitude = (meanAnomaly + 1.916 * Math.sin(meanAnomaly * Math.PI / 180) + 0.020 * Math.sin(2 * meanAnomaly * Math.PI / 180) + 282.634 + 360) % 360;
-  const rawRightAscension = Math.atan(0.91764 * Math.tan(trueLongitude * Math.PI / 180)) * 180 / Math.PI;
-  let rightAscension = (rawRightAscension + 360) % 360;
-  rightAscension += Math.floor(trueLongitude / 90) * 90 - Math.floor(rightAscension / 90) * 90;
-  const rightAscensionHours = rightAscension / 15;
-  const sinDeclination = 0.39782 * Math.sin(trueLongitude * Math.PI / 180);
-  const cosDeclination = Math.cos(Math.asin(sinDeclination));
-  const cosHourAngle = (Math.cos(90.833 * Math.PI / 180) - sinDeclination * Math.sin(CHONGQING.latitude * Math.PI / 180)) / (cosDeclination * Math.cos(CHONGQING.latitude * Math.PI / 180));
-  if (cosHourAngle > 1 || cosHourAngle < -1) return "—";
-  const hourAngle = (isSunrise ? 360 - Math.acos(cosHourAngle) * 180 / Math.PI : Math.acos(cosHourAngle) * 180 / Math.PI) / 15;
-  const localMeanTime = hourAngle + rightAscensionHours - 0.06571 * approximate - 6.622;
-  const utcHours = (localMeanTime - longitudeHour + 24) % 24;
-  const localMinutes = Math.round((utcHours + 8) * 60) % 1440;
-  return `${String(Math.floor(localMinutes / 60)).padStart(2, "0")}:${String(localMinutes % 60).padStart(2, "0")}`;
-}
-
-function getCalendarMeta(date: Date) {
-  const solar = Solar.fromYmd(date.getFullYear(), date.getMonth() + 1, date.getDate());
-  const lunar = solar.getLunar();
-  const currentJieQi = lunar.getCurrentJieQi();
-  const nextJieQi = lunar.getNextJieQi();
-  const festivals = [...solar.getFestivals(), ...solar.getOtherFestivals(), ...lunar.getFestivals(), ...lunar.getOtherFestivals()].filter((name) => IMPORTANT_FESTIVALS.has(name));
-  const solarFestival = SOLAR_FESTIVALS[`${date.getMonth() + 1}-${date.getDate()}`];
-  if (solarFestival && !festivals.includes(solarFestival)) festivals.push(solarFestival);
-  const jieQiOnDate = Object.entries(lunar.getJieQiTable()).find(([, item]) => item.toYmdHms().startsWith(`${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`));
-  return {
-    lunarLabel: `${lunar.getMonthInChinese()}${lunar.getDayInChinese()}`,
-    lunarYear: `${lunar.getYearInChinese()} · ${lunar.getYearShengXiao()}年`,
-    ganzhi: `${lunar.getYearInGanZhi()}年`,
-    festival: festivals[0] ?? null,
-    importantEvent: getImportantEvent(date),
-    jieQiOnDate: formatJieQiName(jieQiOnDate?.[0]),
-    holiday: getChinaHoliday(date),
-    currentJieQi: formatJieQiName(currentJieQi?.getName() ?? lunar.getPrevJieQi()?.getName()),
-    nextJieQi: formatJieQiName(nextJieQi?.getName()),
-    nextJieQiAt: nextJieQi?.getSolar().toYmdHms() ?? null,
-  };
-}
-
-function AnalogClock({ date, size = 86 }: { date: Date; size?: number }) {
-  const seconds = date.getSeconds() + date.getMilliseconds() / 1000;
-  const minute = date.getMinutes() + seconds / 60;
-  const hour = (date.getHours() % 12) + minute / 60;
+function AnalogClock({
+  hours,
+  minutes,
+  seconds,
+  ms = 0,
+  size = 86,
+}: {
+  hours: number;
+  minutes: number;
+  seconds: number;
+  ms?: number;
+  size?: number;
+}) {
+  const sec = seconds + ms / 1000;
+  const minute = minutes + sec / 60;
+  const hour = (hours % 12) + minute / 60;
   const hand = (value: number, length: number, width: number) => {
     const angle = value * 30 * Math.PI / 180;
-    return { x: 50 + Math.sin(angle) * length, y: 50 - Math.cos(angle) * length, width };
+    return {
+      x: Number((50 + Math.sin(angle) * length).toFixed(4)),
+      y: Number((50 - Math.cos(angle) * length).toFixed(4)),
+      width,
+    };
   };
   const hourHand = hand(hour, 23, 3.2);
   const minuteHand = hand(minute / 5, 32, 2.2);
-  const secondHand = hand(seconds / 5, 35, 1);
+  const secondHand = hand(sec / 5, 35, 1);
   return <svg viewBox="0 0 100 100" width={size} height={size} aria-label="模拟时钟" role="img" style={{ display: "block" }}>
     <circle cx="50" cy="50" r="46" fill="var(--bg-2)" stroke="var(--border)" strokeWidth="1.5" />
-    {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((tick) => { const angle = tick * Math.PI / 6; return <line key={tick} x1={50 + Math.sin(angle) * 39} y1={50 - Math.cos(angle) * 39} x2={50 + Math.sin(angle) * 43} y2={50 - Math.cos(angle) * 43} stroke="var(--text-faint)" strokeWidth={tick % 3 === 0 ? 2 : 1} />; })}
+    {[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((tick) => {
+      const angle = tick * Math.PI / 6;
+      const x1 = Number((50 + Math.sin(angle) * 39).toFixed(4));
+      const y1 = Number((50 - Math.cos(angle) * 39).toFixed(4));
+      const x2 = Number((50 + Math.sin(angle) * 43).toFixed(4));
+      const y2 = Number((50 - Math.cos(angle) * 43).toFixed(4));
+      return <line key={tick} x1={x1} y1={y1} x2={x2} y2={y2} stroke="var(--text-faint)" strokeWidth={tick % 3 === 0 ? 2 : 1} />;
+    })}
     <line x1="50" y1="50" x2={hourHand.x} y2={hourHand.y} stroke="var(--text)" strokeWidth={hourHand.width} strokeLinecap="round" />
     <line x1="50" y1="50" x2={minuteHand.x} y2={minuteHand.y} stroke="var(--text)" strokeWidth={minuteHand.width} strokeLinecap="round" />
     <line x1="50" y1="53" x2={secondHand.x} y2={secondHand.y} stroke="var(--accent)" strokeWidth={secondHand.width} strokeLinecap="round" />
@@ -2045,37 +1981,111 @@ function AnalogClock({ date, size = 86 }: { date: Date; size?: number }) {
   </svg>;
 }
 
-function TimeWidget({ onOpen }: { onOpen: () => void }) {
-  const [now, setNow] = useState(() => new Date());
+function TimeWidget({
+  onOpen,
+  renderedAt,
+  initialCalendarKey,
+  initialCalendarMeta,
+}: {
+  onOpen: () => void;
+  renderedAt: number;
+  initialCalendarKey?: string;
+  initialCalendarMeta?: TimeWidgetCalendarMeta;
+}) {
+  const [isClientTime, setIsClientTime] = useState(false);
+  const [now, setNow] = useState(() => new Date(renderedAt));
+  const [calendarByKey, setCalendarByKey] = useState<Record<string, TimeWidgetCalendarMeta>>(() =>
+    initialCalendarKey && initialCalendarMeta ? { [initialCalendarKey]: initialCalendarMeta } : {},
+  );
 
   useEffect(() => {
+    setIsClientTime(true);
+    setNow(new Date());
     const timer = window.setInterval(() => setNow(new Date()), 1000);
     return () => window.clearInterval(timer);
   }, []);
 
-  const time = new Intl.DateTimeFormat(undefined, {
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-    hour12: false,
-  }).format(now);
-  const date = new Intl.DateTimeFormat("zh-CN", {
-    year: "numeric",
-    month: "long",
-    day: "numeric",
-    weekday: "long",
-  }).format(now);
+  const ssrParts = useMemo(() => getZonedDateParts(renderedAt, "Asia/Shanghai"), [renderedAt]);
+  const parts = isClientTime
+    ? {
+        year: now.getFullYear(),
+        month: now.getMonth() + 1,
+        day: now.getDate(),
+        hour: now.getHours(),
+        minute: now.getMinutes(),
+        second: now.getSeconds(),
+        ms: now.getMilliseconds(),
+      }
+    : { ...ssrParts, ms: 0 };
 
-  const todayKey = dateKey(now);
-  const meta = useMemo(() => getCalendarMeta(now), [todayKey]);
-  const nextHoliday = useMemo(() => getNextChinaHoliday(now), [todayKey]);
-  const yearStart = new Date(now.getFullYear(), 0, 1).valueOf();
-  const yearEnd = new Date(now.getFullYear() + 1, 0, 1).valueOf();
-  const yearProgress = Math.round(((now.valueOf() - yearStart) / (yearEnd - yearStart)) * 100);
-  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1).valueOf();
-  const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 1).valueOf();
-  const monthProgress = Math.round(((now.valueOf() - monthStart) / (monthEnd - monthStart)) * 100);
-  const jieqiCountdown = meta.nextJieQiAt ? Math.max(0, Math.ceil((new Date(meta.nextJieQiAt.replace(" ", "T") + "+08:00").valueOf() - now.valueOf()) / 86400000)) : null;
+  const todayKey = dateKeyFromParts(parts);
+  const meta = calendarByKey[todayKey] ?? null;
+
+  useEffect(() => {
+    if (!isClientTime || meta) return;
+    let cancelled = false;
+    import("./home/lunarMeta")
+      .then(({ getCalendarMetaFromYmd }) => {
+        if (cancelled) return;
+        const resolved = getCalendarMetaFromYmd(parts.year, parts.month, parts.day);
+        setCalendarByKey((prev) => ({
+          ...prev,
+          [todayKey]: {
+            lunarLabel: resolved.lunarLabel,
+            currentJieQi: resolved.currentJieQi,
+            nextJieQi: resolved.nextJieQi,
+            nextJieQiAt: resolved.nextJieQiAt,
+          },
+        }));
+      })
+      .catch(() => null);
+    return () => {
+      cancelled = true;
+    };
+  }, [isClientTime, meta, todayKey, parts.year, parts.month, parts.day]);
+
+  const time = isClientTime
+    ? new Intl.DateTimeFormat(undefined, {
+        hour: "2-digit",
+        minute: "2-digit",
+        second: "2-digit",
+        hour12: false,
+      }).format(now)
+    : `${String(parts.hour).padStart(2, "0")}:${String(parts.minute).padStart(2, "0")}:${String(parts.second).padStart(2, "0")}`;
+
+  const date = isClientTime
+    ? new Intl.DateTimeFormat("zh-CN", {
+        year: "numeric",
+        month: "long",
+        day: "numeric",
+        weekday: "long",
+      }).format(now)
+    : new Intl.DateTimeFormat("zh-CN", {
+        year: "numeric",
+        month: "long",
+        day: "numeric",
+        weekday: "long",
+        timeZone: "Asia/Shanghai",
+      }).format(new Date(renderedAt));
+
+  const nextHoliday = useMemo(
+    () => getNextChinaHoliday(new Date(parts.year, parts.month - 1, parts.day)),
+    [todayKey],
+  );
+  const currentUtcMs = Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second);
+  const yearStart = Date.UTC(parts.year, 0, 1);
+  const yearEnd = Date.UTC(parts.year + 1, 0, 1);
+  const yearProgress = Math.round(((currentUtcMs - yearStart) / (yearEnd - yearStart)) * 100);
+  const monthStart = Date.UTC(parts.year, parts.month - 1, 1);
+  const monthEnd = Date.UTC(parts.year, parts.month, 1);
+  const monthProgress = Math.round(((currentUtcMs - monthStart) / (monthEnd - monthStart)) * 100);
+  const referenceTimestamp = isClientTime ? now.valueOf() : renderedAt;
+  const jieqiCountdown = meta?.nextJieQiAt
+    ? Math.max(0, Math.ceil((new Date(meta.nextJieQiAt.replace(" ", "T") + "+08:00").valueOf() - referenceTimestamp) / 86400000))
+    : null;
+  const sunrise = getSunTimeFromYmd(parts.year, parts.month, parts.day, true);
+  const sunset = getSunTimeFromYmd(parts.year, parts.month, parts.day, false);
+
   return (
     <div
       onClick={onOpen}
@@ -2092,15 +2102,15 @@ function TimeWidget({ onOpen }: { onOpen: () => void }) {
           <div style={{ fontSize: 30, fontWeight: 600, fontFamily: "DM Serif Display", letterSpacing: "-0.03em" }}>{time}</div>
           <div style={{ fontSize: 11, color: "var(--text-muted)" }}>{date}</div>
         </div>
-        <AnalogClock date={now} size={76} />
+        <AnalogClock hours={parts.hour} minutes={parts.minute} seconds={parts.second} ms={parts.ms} size={76} />
       </div>
       <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 8 }}>
-        <div style={{ padding: "8px 10px", borderRadius: 8, background: "var(--bg-2)", border: "1px solid var(--border-light)" }}><div style={{ fontSize: 10, color: "var(--text-faint)" }}>农历</div><div style={{ fontSize: 12, fontWeight: 600, marginTop: 3 }}>{meta.lunarLabel}</div></div>
-        <div style={{ padding: "8px 10px", borderRadius: 8, background: "var(--bg-2)", border: "1px solid var(--border-light)" }}><div style={{ fontSize: 10, color: "var(--text-faint)" }}>节气</div><div style={{ fontSize: 12, fontWeight: 600, marginTop: 3 }}>{meta.currentJieQi ?? `下个 ${meta.nextJieQi ?? "—"}`}</div></div>
+        <div style={{ padding: "8px 10px", borderRadius: 8, background: "var(--bg-2)", border: "1px solid var(--border-light)" }}><div style={{ fontSize: 10, color: "var(--text-faint)" }}>农历</div><div style={{ fontSize: 12, fontWeight: 600, marginTop: 3 }}>{meta?.lunarLabel ?? "—"}</div></div>
+        <div style={{ padding: "8px 10px", borderRadius: 8, background: "var(--bg-2)", border: "1px solid var(--border-light)" }}><div style={{ fontSize: 10, color: "var(--text-faint)" }}>节气</div><div style={{ fontSize: 12, fontWeight: 600, marginTop: 3 }}>{meta ? (meta.currentJieQi ?? `下个 ${meta.nextJieQi ?? "—"}`) : "—"}</div></div>
       </div>
       <div style={{ display: "grid", gap: 5, fontSize: 10, color: "var(--text-muted)" }}>
         <div>下个节假日 <strong style={{ color: "var(--text)" }}>{nextHoliday ? `${nextHoliday.name} · ${nextHoliday.days}天` : "—"}</strong></div>
-        <div>下个节气 <strong style={{ color: "var(--text)" }}>{jieqiCountdown === null ? "—" : `${meta.nextJieQi} · ${jieqiCountdown}天`}</strong></div>
+        <div>下个节气 <strong style={{ color: "var(--text)" }}>{jieqiCountdown === null || !meta?.nextJieQi ? "—" : `${meta.nextJieQi} · ${jieqiCountdown}天`}</strong></div>
       </div>
       <div>
         <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10, color: "var(--text-faint)", marginBottom: 5 }}><span>本月进度</span><span>{monthProgress}%</span></div>
@@ -2108,7 +2118,7 @@ function TimeWidget({ onOpen }: { onOpen: () => void }) {
         <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10, color: "var(--text-faint)", marginBottom: 5 }}><span>年度进度</span><span>{yearProgress}%</span></div>
         <div style={{ height: 5, borderRadius: 99, background: "var(--border-light)", overflow: "hidden" }}><div style={{ width: `${yearProgress}%`, height: "100%", background: "var(--accent)", borderRadius: 99 }} /></div>
       </div>
-      <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10, color: "var(--text-faint)" }}><span>日出 {getSunTime(now, true)}</span><span>日落 {getSunTime(now, false)}</span></div>
+      <div style={{ display: "flex", justifyContent: "space-between", fontSize: 10, color: "var(--text-faint)" }}><span>日出 {sunrise}</span><span>日落 {sunset}</span></div>
       <div style={{ paddingTop: 8, borderTop: "1px solid var(--border-light)", display: "flex", justifyContent: "space-between", alignItems: "center" }}>
         <span style={{ fontSize: 10, color: "var(--text-faint)" }}>按设备本地时间</span>
         <span style={{ fontSize: 11, color: "var(--accent)", fontWeight: 600 }}>打开日历 →</span>
@@ -2116,52 +2126,6 @@ function TimeWidget({ onOpen }: { onOpen: () => void }) {
     </div>
   );
 }
-
-function CalendarDrawer({ open, onClose }: { open: boolean; onClose: () => void }) {
-  const [month, setMonth] = useState(() => {
-    const today = new Date();
-    return new Date(today.getFullYear(), today.getMonth(), 1);
-  });
-  const [selectedDate, setSelectedDate] = useState(() => new Date());
-  const today = new Date();
-  const firstDay = (month.getDay() + 6) % 7;
-  const daysInMonth = new Date(month.getFullYear(), month.getMonth() + 1, 0).getDate();
-  const cells = Array.from({ length: Math.ceil((firstDay + daysInMonth) / 7) * 7 }, (_, index) => {
-    const day = index - firstDay + 1;
-    return day > 0 && day <= daysInMonth ? day : null;
-  });
-  const monthLabel = new Intl.DateTimeFormat("zh-CN", { year: "numeric", month: "long" }).format(month);
-  const todayLabel = new Intl.DateTimeFormat("zh-CN", { dateStyle: "full" }).format(today);
-
-  return (
-    <Drawer open={open} onClose={onClose} title="时间与日历" subtitle={todayLabel} icon="◷" iconColor="var(--accent)" width={520}>
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 18 }}>
-        <button type="button" onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth() - 1, 1))} aria-label="上个月" style={calendarButtonStyle}>‹</button>
-        <div style={{ fontFamily: "DM Serif Display", fontSize: 20 }}>{monthLabel}</div>
-        <button type="button" onClick={() => setMonth(new Date(month.getFullYear(), month.getMonth() + 1, 1))} aria-label="下个月" style={calendarButtonStyle}>›</button>
-      </div>
-      <div style={{ display: "grid", gridTemplateColumns: "repeat(7, minmax(0, 1fr))", gridAutoRows: 58, gap: 5, textAlign: "center" }}>
-        {["一", "二", "三", "四", "五", "六", "日"].map((label) => <div key={label} style={{ fontSize: 10, color: "var(--text-faint)", paddingBottom: 5 }}>{label}</div>)}
-        {cells.map((day, index) => {
-          const isToday = day === today.getDate() && month.getFullYear() === today.getFullYear() && month.getMonth() === today.getMonth();
-          const cellDate = day ? new Date(month.getFullYear(), month.getMonth(), day) : null;
-          const cellMeta = cellDate ? getCalendarMeta(cellDate) : null;
-          const isSelected = cellDate?.toDateString() === selectedDate.toDateString();
-          const specialLabel = cellMeta?.holiday ? `${cellMeta.holiday.status === "holiday" ? "休" : "班"} · ${cellMeta.holiday.name}` : cellMeta?.importantEvent?.name ?? cellMeta?.festival ?? cellMeta?.jieQiOnDate;
-          return <button type="button" key={index} disabled={!day} onClick={() => cellDate && setSelectedDate(cellDate)} style={{ width: "100%", minWidth: 0, minHeight: 0, padding: "5px 3px", display: "flex", flexDirection: "column", alignItems: "center", justifyContent: "center", gap: 3, borderRadius: 9, fontSize: 13, fontFamily: "JetBrains Mono", color: day ? "var(--text)" : "transparent", background: isToday ? "var(--accent)" : isSelected ? "var(--accent-light)" : "var(--bg-2)", border: isSelected && !isToday ? "1px solid var(--accent)" : "1px solid transparent", cursor: day ? "pointer" : "default", overflow: "hidden", ...(isToday ? { color: "white", fontWeight: 700 } : {}) }}>
-            <span>{day ?? "·"}</span>
-            {cellMeta && <><span style={{ fontSize: 9, fontFamily: "DM Sans", lineHeight: 1.15, color: isToday ? "rgba(255,255,255,.82)" : "var(--text-faint)", whiteSpace: "nowrap" }}>{cellMeta.lunarLabel}</span>{specialLabel && <span style={{ fontSize: 9, fontFamily: "DM Sans", lineHeight: 1.15, color: isToday ? "rgba(255,255,255,.82)" : cellMeta.holiday ? cellMeta.holiday.status === "holiday" ? "var(--accent)" : "var(--text-muted)" : "var(--accent)", whiteSpace: "normal", overflow: "hidden", maxWidth: "100%", display: "-webkit-box", WebkitLineClamp: 2, WebkitBoxOrient: "vertical" }}>{specialLabel}</span>}</>}
-          </button>;
-        })}
-      </div>
-      <div style={{ marginTop: 22, padding: "14px 16px", borderRadius: 10, background: "var(--bg-2)", border: "1px solid var(--border-light)", fontSize: 12, color: "var(--text-muted)", lineHeight: 1.7 }}>
-        <strong style={{ color: "var(--text)" }}>{selectedDate.toDateString() === today.toDateString() ? "今天" : new Intl.DateTimeFormat("zh-CN", { dateStyle: "full" }).format(selectedDate)}</strong><br />{new Intl.DateTimeFormat("zh-CN", { dateStyle: "full" }).format(selectedDate)}<br />{getCalendarMeta(selectedDate).lunarYear} · {getCalendarMeta(selectedDate).ganzhi}{getCalendarMeta(selectedDate).festival ? ` · ${getCalendarMeta(selectedDate).festival}` : ""}{getCalendarMeta(selectedDate).importantEvent ? ` · ${getCalendarMeta(selectedDate).importantEvent.name}` : ""}{getCalendarMeta(selectedDate).holiday ? ` · ${getCalendarMeta(selectedDate).holiday.status === "holiday" ? "休息" : "调休上班"}（${getCalendarMeta(selectedDate).holiday.name}）` : ""}<br />日出 {getSunTime(selectedDate, true)} · 日落 {getSunTime(selectedDate, false)}
-      </div>
-    </Drawer>
-  );
-}
-
-const calendarButtonStyle = { width: 32, height: 32, borderRadius: 8, border: "1px solid var(--border-light)", background: "var(--bg-2)", color: "var(--text-muted)", cursor: "pointer", fontSize: 20, lineHeight: 1 } as const;
 
 function AiToolIcon({
   tool,
@@ -2785,12 +2749,36 @@ function IPRiskDrawer({
 
 function PostCard({ post }: { post: Post }) {
   const [hovered, setHovered] = useState(false);
+  const imgRef = useRef<HTMLImageElement | null>(null);
+
+  const applyFallback = (img: HTMLImageElement | null) => {
+    if (!img || !post.coverFallback || post.coverFallback === post.cover) return;
+    if (img.dataset.fallbackApplied === "1") return;
+    img.dataset.fallbackApplied = "1";
+    img.src = post.coverFallback;
+  };
+
+  useEffect(() => {
+    const img = imgRef.current;
+    if (img && img.complete && img.naturalWidth === 0) {
+      applyFallback(img);
+    }
+  }, [post.cover, post.coverFallback]);
+
   return (
     <a href={post.href} style={{ textDecoration: "none" }}>
       <div onMouseEnter={() => setHovered(true)} onMouseLeave={() => setHovered(false)} style={{ background: "var(--bg-card)", border: `1px solid ${hovered ? "var(--border)" : "var(--border-light)"}`, borderRadius: "var(--r)", padding: 22, boxShadow: hovered ? "var(--shadow-md)" : "var(--shadow-sm)", transform: hovered ? "translateY(-2px)" : "none", transition: "all 0.2s cubic-bezier(0.4,0,0.2,1)", display: "flex", flexDirection: "column", gap: 12 }}>
         {post.cover ? (
           <div style={{ aspectRatio: "16 / 9", borderRadius: 8, overflow: "hidden", border: "1px solid var(--border-light)", background: "var(--bg)" }}>
-            <img src={post.cover} alt={post.title} loading="lazy" style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+            <img
+              ref={imgRef}
+              src={post.cover}
+              alt={post.title}
+              loading="lazy"
+              decoding="async"
+              onError={(e) => applyFallback(e.currentTarget)}
+              style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }}
+            />
           </div>
         ) : (
           <div style={{ aspectRatio: "16 / 9", borderRadius: 8, background: "repeating-linear-gradient(45deg,var(--border-light) 0px,var(--border-light) 1px,transparent 1px,transparent 9px)", display: "flex", alignItems: "center", justifyContent: "center", color: "var(--text-faint)", fontSize: 11, fontFamily: "JetBrains Mono", border: "1px solid var(--border-light)" }}>cover image</div>
@@ -2811,7 +2799,17 @@ function PostCard({ post }: { post: Post }) {
 
 type AuthGateScope = "subscriptions" | "ai" | "server" | null;
 
-export default function HomePrototype({ subscriptions, apis, servers, posts, isAuthed = false, renderedAt, heroPhase }: Props) {
+export default function HomePrototype({
+  subscriptions,
+  apis,
+  servers,
+  posts,
+  isAuthed = false,
+  renderedAt,
+  heroPhase,
+  initialCalendarKey,
+  initialCalendarMeta,
+}: Props) {
   const [subOpen, setSubOpen] = useState(false);
   const [timeOpen, setTimeOpen] = useState(false);
   const [srvOpen, setSrvOpen] = useState(false);
@@ -2861,10 +2859,18 @@ export default function HomePrototype({ subscriptions, apis, servers, posts, isA
       return () => { cancelled = true; };
     }
 
-    const cached = readLocalStorageJson<{ servers: Server[]; generatedAt?: string }>(SERVERS_CACHE_KEY);
-    if (cached && Array.isArray(cached.servers) && cached.servers.length > 0) {
-      setLiveServers(cached.servers);
-      if (cached.generatedAt) setServerGeneratedAt(cached.generatedAt);
+    if (isAuthed) {
+      const cached = readLocalStorageJson<{ servers: Server[]; generatedAt?: string }>(SERVERS_CACHE_KEY);
+      if (cached && Array.isArray(cached.servers) && cached.servers.length > 0) {
+        setLiveServers(cached.servers);
+        if (cached.generatedAt) setServerGeneratedAt(cached.generatedAt);
+      }
+    } else {
+      try {
+        window.localStorage.removeItem(SERVERS_CACHE_KEY);
+      } catch {
+        // ignore storage errors
+      }
     }
 
     (async () => {
@@ -2901,7 +2907,9 @@ export default function HomePrototype({ subscriptions, apis, servers, posts, isA
         }));
         setLiveServers(mapped);
         setServerGeneratedAt(overview.generatedAt);
-        writeLocalStorageJson(SERVERS_CACHE_KEY, { servers: mapped, generatedAt: overview.generatedAt });
+        if (isAuthed) {
+          writeLocalStorageJson(SERVERS_CACHE_KEY, { servers: mapped, generatedAt: overview.generatedAt });
+        }
       } catch {
         // silently fall back to placeholder
       } finally {
@@ -2953,10 +2961,6 @@ export default function HomePrototype({ subscriptions, apis, servers, posts, isA
     };
   }, []);
 
-  useEffect(() => {
-    fetchWorldAtlasOnce().catch(() => null);
-  }, []);
-
   const displayServers = useMemo(
     () => liveServers ?? servers,
     [liveServers, servers],
@@ -2977,7 +2981,12 @@ export default function HomePrototype({ subscriptions, apis, servers, posts, isA
           heroPhase={heroPhase}
         />
         <section style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(min(100%, 250px), 1fr))", gap: 14, marginBottom: 48 }}>
-          <TimeWidget onOpen={() => setTimeOpen(true)} />
+          <TimeWidget
+            onOpen={() => setTimeOpen(true)}
+            renderedAt={renderedAt}
+            initialCalendarKey={initialCalendarKey}
+            initialCalendarMeta={initialCalendarMeta}
+          />
           <SubscriptionWidget subscriptions={subscriptions} onOpen={() => (isAuthed ? setSubOpen(true) : setAuthGateOpen("subscriptions"))} />
           <ServerWidget servers={displayServers} onOpen={() => (isAuthed ? setSrvOpen(true) : setAuthGateOpen("server"))} />
           <IPWidget
@@ -3033,18 +3042,26 @@ export default function HomePrototype({ subscriptions, apis, servers, posts, isA
         <span aria-hidden="true">·</span>
         <a href="/privacy/" style={{ color: "inherit", textDecoration: "none" }}>隐私说明</a>
       </footer>
-      <SubscriptionDrawer subscriptions={subscriptions} open={subOpen} onClose={() => setSubOpen(false)} />
-      <CalendarDrawer open={timeOpen} onClose={() => setTimeOpen(false)} />
-      <ServerDrawer servers={displayServers} open={srvOpen} onClose={() => setSrvOpen(false)} generatedAt={serverGeneratedAt} />
-      <IPRiskDrawer
-        api={ipApi}
-        open={ipOpen}
-        onClose={() => setIpOpen(false)}
-        snapshot={ipSnapshot}
-        backendError={ipBackendError}
-        onRefresh={handleRefreshIpRisk}
-        refreshing={ipRefreshing}
-      />
+      {subOpen && <SubscriptionDrawer subscriptions={subscriptions} open={subOpen} onClose={() => setSubOpen(false)} />}
+      {timeOpen && (
+        <LazyDrawerBoundary onClose={() => setTimeOpen(false)}>
+          <Suspense fallback={null}>
+            <CalendarDrawer open={timeOpen} onClose={() => setTimeOpen(false)} />
+          </Suspense>
+        </LazyDrawerBoundary>
+      )}
+      {srvOpen && <ServerDrawer servers={displayServers} open={srvOpen} onClose={() => setSrvOpen(false)} generatedAt={serverGeneratedAt} />}
+      {ipOpen && (
+        <IPRiskDrawer
+          api={ipApi}
+          open={ipOpen}
+          onClose={() => setIpOpen(false)}
+          snapshot={ipSnapshot}
+          backendError={ipBackendError}
+          onRefresh={handleRefreshIpRisk}
+          refreshing={ipRefreshing}
+        />
+      )}
       <AuthGateModal
         scope={authGateOpen}
         onClose={() => setAuthGateOpen(null)}

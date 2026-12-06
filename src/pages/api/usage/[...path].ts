@@ -1,10 +1,30 @@
 import type { APIRoute } from "astro";
-import { apiError, forward } from "../../../lib/bff";
+import { hasTrustedSameOrigin } from "../../../lib/auth-request";
+import { apiError, BFF_TIMEOUT_MS, forward } from "../../../lib/bff";
 
 export const prerender = false;
 
 const TOOLS = new Set(["claude", "codex-desktop", "codex-cli", "gemini"]);
 const VISIBLE_TOOLS = new Set(["codex-desktop", "codex-cli"]);
+
+const AI_USAGE_ERROR_ALLOWLIST = {
+  allowStructuredError: (status: number, body: unknown) => {
+    if (
+      status === 404 &&
+      body &&
+      typeof body === "object" &&
+      !Array.isArray(body) &&
+      typeof (body as Record<string, unknown>).tool === "string" &&
+      (body as Record<string, unknown>).installed === false
+    ) {
+      return {
+        tool: (body as Record<string, unknown>).tool,
+        installed: false,
+      };
+    }
+    return null;
+  },
+};
 
 const handler: APIRoute = (context) => {
   const path = context.params.path ?? "";
@@ -13,19 +33,27 @@ const handler: APIRoute = (context) => {
   if (context.request.method === "GET" && path === "overview") {
     return forward("ai-usage", "/api/usage/overview", context, {
       isAuthed,
+      timeoutMs: BFF_TIMEOUT_MS.query,
       transformJson: (body) => stripAiUsage(body, isAuthed),
     });
   }
 
   if (context.request.method === "GET" && TOOLS.has(path)) {
     if (!isAuthed) return apiError(401, "auth-required", "ai-usage-details");
-    return forward("ai-usage", `/api/usage/${path}`, context, { isAuthed });
+    return forward("ai-usage", `/api/usage/${path}`, context, {
+      isAuthed,
+      timeoutMs: BFF_TIMEOUT_MS.query,
+    });
   }
 
   if (context.request.method === "POST" && path === "refresh") {
     if (!isAuthed) return apiError(401, "auth-required", "ai-usage-refresh");
+    if (!hasTrustedSameOrigin(context.request)) {
+      return apiError(403, "origin-forbidden", "ai-usage-refresh");
+    }
     return forward("ai-usage", "/api/usage/refresh", context, {
       isAuthed,
+      timeoutMs: BFF_TIMEOUT_MS.aiUsageRefresh,
       transformJson: (body) => stripAiUsage(body, true),
     });
   }
@@ -33,7 +61,14 @@ const handler: APIRoute = (context) => {
   const refreshTool = path.match(/^([^/]+)\/refresh$/)?.[1];
   if (context.request.method === "POST" && refreshTool && TOOLS.has(refreshTool)) {
     if (!isAuthed) return apiError(401, "auth-required", "ai-usage-refresh");
-    return forward("ai-usage", `/api/usage/${path}`, context, { isAuthed });
+    if (!hasTrustedSameOrigin(context.request)) {
+      return apiError(403, "origin-forbidden", "ai-usage-refresh");
+    }
+    return forward("ai-usage", `/api/usage/${refreshTool}/refresh`, context, {
+      isAuthed,
+      timeoutMs: BFF_TIMEOUT_MS.aiUsageRefresh,
+      errorAllowlist: AI_USAGE_ERROR_ALLOWLIST,
+    });
   }
 
   return apiError(404, "not-found");
@@ -59,7 +94,7 @@ function stripAiUsage(body: unknown, isAuthed: boolean): unknown {
     };
   }
   if (typeof root.tool === "string") {
-    return stripTool(root);
+    return isAuthed ? root : stripTool(root);
   }
   return root;
 }
@@ -67,6 +102,7 @@ function stripAiUsage(body: unknown, isAuthed: boolean): unknown {
 function stripTool(tool: Record<string, any>): Record<string, any> {
   return {
     ...tool,
+    error: undefined,
     quotas: [],
     models: undefined,
     windows: undefined,

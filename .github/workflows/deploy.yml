@@ -1,0 +1,169 @@
+name: Deploy Production
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit_sha:
+        description: '40-char main commit SHA to deploy'
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment: production
+    timeout-minutes: 15
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Validate target commit on origin/main
+        env:
+          COMMIT_SHA: ${{ inputs.commit_sha }}
+        run: |
+          if [[ ! "$COMMIT_SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            echo "::error::inputs.commit_sha must be a 40-character lowercase hex SHA."
+            exit 1
+          fi
+          git fetch --no-tags origin main
+          if ! git merge-base --is-ancestor "$COMMIT_SHA" origin/main; then
+            echo "::error::Commit $COMMIT_SHA is not an ancestor of origin/main."
+            exit 1
+          fi
+
+      - name: Verify CI passed for commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMMIT_SHA: ${{ inputs.commit_sha }}
+        run: |
+          passed_count="$(gh run list \
+            --repo "${{ github.repository }}" \
+            --commit "$COMMIT_SHA" \
+            --workflow Verify \
+            --json status,conclusion \
+            --jq '[.[] | select(.status == "completed" and .conclusion == "success")] | length')"
+          if [[ -z "$passed_count" || "$passed_count" -lt 1 ]]; then
+            echo "::error::No completed passing Verify workflow run found for commit $COMMIT_SHA."
+            exit 1
+          fi
+          echo "Verified: $passed_count passing Verify run(s) found for $COMMIT_SHA."
+
+      - name: Validate deployment secrets
+        env:
+          ECS_HOST: ${{ secrets.ECS_HOST }}
+          ECS_USER: ${{ secrets.ECS_USER }}
+          ECS_SSH_KEY: ${{ secrets.ECS_SSH_KEY }}
+          ECS_SSH_KNOWN_HOSTS: ${{ secrets.ECS_SSH_KNOWN_HOSTS }}
+        run: |
+          missing=()
+          [[ -n "${ECS_HOST:-}" ]] || missing+=("ECS_HOST")
+          [[ -n "${ECS_USER:-}" ]] || missing+=("ECS_USER")
+          [[ -n "${ECS_SSH_KEY:-}" ]] || missing+=("ECS_SSH_KEY")
+          [[ -n "${ECS_SSH_KNOWN_HOSTS:-}" ]] || missing+=("ECS_SSH_KNOWN_HOSTS")
+          if [[ "${#missing[@]}" -gt 0 ]]; then
+            echo "::error::Missing required production environment secret(s): ${missing[*]}."
+            echo "Configure them in GitHub Repository -> Settings -> Environments -> production (see docs/release-runbook.md), or deploy locally via: node scripts/release/deploy-ecs.mjs --mode ssh --confirm"
+            exit 1
+          fi
+
+      - name: Deploy release to ECS
+        env:
+          COMMIT_SHA: ${{ inputs.commit_sha }}
+          ECS_HOST: ${{ secrets.ECS_HOST }}
+          ECS_USER: ${{ secrets.ECS_USER }}
+          ECS_SSH_KEY: ${{ secrets.ECS_SSH_KEY }}
+          ECS_SSH_KNOWN_HOSTS: ${{ secrets.ECS_SSH_KNOWN_HOSTS }}
+        run: |
+          printf '%s\n' "$ECS_SSH_KEY" > "$RUNNER_TEMP/ecs_key"
+          printf '%s\n' "$ECS_SSH_KNOWN_HOSTS" > "$RUNNER_TEMP/known_hosts"
+          chmod 600 "$RUNNER_TEMP/ecs_key" "$RUNNER_TEMP/known_hosts"
+
+          echo "DEPLOY_STARTED=true" >> "$GITHUB_ENV"
+
+          if [[ "$ECS_USER" == "root" ]]; then
+            remote_cmd="bash -s -- $COMMIT_SHA"
+          else
+            remote_cmd="sudo -n bash -s -- $COMMIT_SHA"
+          fi
+
+          ssh \
+            -i "$RUNNER_TEMP/ecs_key" \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" \
+            -o IdentitiesOnly=yes \
+            -o ConnectTimeout=15 \
+            "${ECS_USER}@${ECS_HOST}" \
+            "$remote_cmd" < deploy/ecs-remote-deploy.sh
+
+      - name: Setup Node 24
+        uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: External post-deploy verification
+        run: node scripts/release/verify-site.mjs --base-url https://aleksiz.com
+
+      - name: Automatic rollback on deployment failure
+        if: failure() && env.DEPLOY_STARTED == 'true'
+        env:
+          ECS_HOST: ${{ secrets.ECS_HOST }}
+          ECS_USER: ${{ secrets.ECS_USER }}
+          ECS_SSH_KEY: ${{ secrets.ECS_SSH_KEY }}
+          ECS_SSH_KNOWN_HOSTS: ${{ secrets.ECS_SSH_KNOWN_HOSTS }}
+        run: |
+          if [[ ! -f "$RUNNER_TEMP/ecs_key" ]]; then
+            printf '%s\n' "$ECS_SSH_KEY" > "$RUNNER_TEMP/ecs_key"
+            chmod 600 "$RUNNER_TEMP/ecs_key"
+          fi
+          if [[ ! -f "$RUNNER_TEMP/known_hosts" ]]; then
+            printf '%s\n' "$ECS_SSH_KNOWN_HOSTS" > "$RUNNER_TEMP/known_hosts"
+            chmod 600 "$RUNNER_TEMP/known_hosts"
+          fi
+
+          if [[ "$ECS_USER" == "root" ]]; then
+            remote_cmd="bash -s -- --rollback"
+          else
+            remote_cmd="sudo -n bash -s -- --rollback"
+          fi
+
+          ssh \
+            -i "$RUNNER_TEMP/ecs_key" \
+            -o BatchMode=yes \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$RUNNER_TEMP/known_hosts" \
+            -o IdentitiesOnly=yes \
+            -o ConnectTimeout=15 \
+            "${ECS_USER}@${ECS_HOST}" \
+            "$remote_cmd" < deploy/ecs-remote-deploy.sh
+
+      - name: Clean up temporary SSH credentials
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/ecs_key" "$RUNNER_TEMP/known_hosts"
+
+      - name: Write deployment summary
+        if: always()
+        env:
+          COMMIT_SHA: ${{ inputs.commit_sha }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          {
+            echo "## Production Deployment Summary"
+            echo ""
+            echo "- **Repository**: \`${{ github.repository }}\`"
+            echo "- **Target URL**: \`https://aleksiz.com\`"
+            echo "- **Target Commit**: \`$COMMIT_SHA\`"
+            echo "- **Deploy Started**: \`${DEPLOY_STARTED:-false}\`"
+            echo "- **Result**: \`$JOB_STATUS\`"
+          } >> "$GITHUB_STEP_SUMMARY"
